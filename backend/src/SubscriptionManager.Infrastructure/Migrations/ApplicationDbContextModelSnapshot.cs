@@ -234,6 +234,10 @@ namespace SubscriptionManager.Infrastructure.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");
 
+                    b.Property<string>("Notes")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<int>("RemindBeforeDays")
                         .HasColumnType("integer");
 

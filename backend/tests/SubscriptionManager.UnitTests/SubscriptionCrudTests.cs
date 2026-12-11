@@ -52,7 +52,7 @@ public class SubscriptionCrudTests(TestWebApplicationFactory factory)
         Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
         var created = await createResponse.Content.ReadFromJsonAsync<SubscriptionDto>();
         Assert.NotNull(created);
-        Assert.Equal(390.00m, created.MonthlyEquivalent);
+        Assert.Equal(390.00m, created.MonthlyAverage);
         Assert.Equal(4680.00m, created.YearlySavings);
 
         var summary1 = await client.GetFromJsonAsync<SubscriptionSummaryDto>("/api/subscriptions/summary");
@@ -164,6 +164,29 @@ public class SubscriptionCrudTests(TestWebApplicationFactory factory)
             "/api/subscriptions",
             new CreateSubscriptionRequest("Netflix", 390m, "TOOLONGCUR", "monthly", 15, null, "影音", 3, null));
         Assert.Equal(HttpStatusCode.BadRequest, invalidCurrency.StatusCode);
+
+        var longNotes = new string('B', 201);
+        var oversizedNotes = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest("Netflix", 390m, "TWD", "monthly", 15, null, "影音", 3, null, longNotes));
+        Assert.Equal(HttpStatusCode.BadRequest, oversizedNotes.StatusCode);
+    }
+
+    [Fact]
+    public async Task CreateAndUpdateSubscription_WithNotes_ReturnsNotesInDetail()
+    {
+        var client = await CreateRegisteredClientAsync();
+
+        var createResponse = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest("Netflix", 390m, "TWD", "monthly", 15, null, "影音", 3, null, "  家庭方案分帳  "));
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        var created = await createResponse.Content.ReadFromJsonAsync<SubscriptionDto>();
+        Assert.NotNull(created);
+
+        var detail = await client.GetFromJsonAsync<SubscriptionDetailDto>($"/api/subscriptions/{created.Id}");
+        Assert.NotNull(detail);
+        Assert.Equal("家庭方案分帳", detail.Notes);
     }
 
     [Fact]

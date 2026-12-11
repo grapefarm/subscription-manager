@@ -25,6 +25,7 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
             entity.Property(s => s.Cycle).HasConversion<string>().HasMaxLength(20);
             entity.Property(s => s.Category).HasMaxLength(32).IsRequired();
             entity.Property(s => s.Status).HasConversion<string>().HasMaxLength(20);
+            entity.Property(s => s.Notes).HasMaxLength(200);
             entity.Property(s => s.Source).HasMaxLength(20).IsRequired();
             entity.Property(s => s.GmailMessageId).HasMaxLength(128);
             entity.HasIndex(s => new { s.UserId, s.IsDeleted });
