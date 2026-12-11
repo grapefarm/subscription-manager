@@ -16,7 +16,7 @@
 | 層級 | 技術選型 |
 | --- | --- |
 | 後端主服務 | .NET 10 LTS (C# 14, ASP.NET Core, EF Core 10) |
-| 前端 | React 19.3.1, TypeScript 5.9, Vite 7, Tailwind CSS 4.3.5, shadcn/ui, Recharts 3 |
+| 前端 | React 19.3.1, TypeScript 5.9, Vite 8.4.2, Tailwind CSS 4.3.5, shadcn/ui, Recharts 3 |
 | 解析 Worker | Python 3.13（背景排程，不對外提供 API） |
 | 資料庫 | PostgreSQL 17（本地 `postgres:17-alpine` / 雲端 Neon） |
 | 測試 | xUnit (C#), Vitest + React Testing Library + MSW (Frontend), pytest (Python) |
