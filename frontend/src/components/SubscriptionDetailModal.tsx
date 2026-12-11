@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Calendar, Check, Pencil, X } from 'lucide-react';
 import type { SubscriptionDetail } from '../api/auth';
 import { PRESET_SERVICES } from '../data/presetServices';
-import { formatCurrencyTwd } from '../utils/subscriptionMath';
+import { formatCurrencyTwd } from '../utils/format';
 import { BrandBadge } from './BrandBadge';
 
 interface SubscriptionDetailModalProps {
@@ -75,7 +75,7 @@ export function SubscriptionDetailModal({
                 </p>
                 {detail.cycle !== 'monthly' && (
                   <p className="text-caption text-ink-tertiary tabular-nums">
-                    月均 {formatCurrencyTwd(detail.monthlyEquivalent, detail.currency)}
+                    月均 {formatCurrencyTwd(detail.monthlyAverage, detail.currency)}
                   </p>
                 )}
               </div>
@@ -127,6 +127,13 @@ export function SubscriptionDetailModal({
               )}
             </div>
 
+            {detail.notes && (
+              <div className="p-3 border border-border rounded-lg">
+                <p className="text-caption text-ink-secondary">備註</p>
+                <p className="mt-1 text-body-sm text-ink">{detail.notes}</p>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border-subtle">
               <button
                 type="button"
@@ -161,7 +168,7 @@ export function SubscriptionDetailModal({
           <div className="mt-4 space-y-4">
             <div className="p-4 rounded-lg bg-danger-bg border border-border">
               <p className="text-h3 text-danger tabular-nums">
-                取消後每個月省 {formatCurrencyTwd(detail.monthlyEquivalent, detail.currency)}，一年省{' '}
+                取消後每個月省 {formatCurrencyTwd(detail.monthlyAverage, detail.currency)}，一年省{' '}
                 {formatCurrencyTwd(detail.yearlySavings, detail.currency)}。
               </p>
               <p className="mt-2 text-body-sm text-ink">

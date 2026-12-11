@@ -9,7 +9,8 @@ public sealed record CreateSubscriptionRequest(
     int? BillingMonth,
     string Category,
     int? RemindBeforeDays,
-    DateOnly? StartDate);
+    DateOnly? StartDate,
+    string? Notes = null);
 
 public sealed record UpdateSubscriptionRequest(
     string Name,
@@ -19,7 +20,8 @@ public sealed record UpdateSubscriptionRequest(
     int BillingDay,
     int? BillingMonth,
     string Category,
-    int? RemindBeforeDays);
+    int? RemindBeforeDays,
+    string? Notes = null);
 
 public sealed record NextBillingDto(
     Guid Id,
@@ -47,7 +49,8 @@ public sealed record SubscriptionDetailDto(
     int RemindBeforeDays,
     DateOnly StartDate,
     DateOnly? LastUsedDate,
-    decimal MonthlyEquivalent,
+    string? Notes,
+    decimal MonthlyAverage,
     DateOnly NextBillingDate,
     int DaysUntilBilling,
     decimal YearlySavings,

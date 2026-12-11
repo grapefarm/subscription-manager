@@ -28,6 +28,7 @@ public sealed class Subscription
     public int RemindBeforeDays { get; set; } = 3;
     public DateOnly StartDate { get; set; }
     public DateOnly? LastUsedDate { get; set; }
+    public string? Notes { get; set; }
     public string Source { get; set; } = "manual";
     public string? GmailMessageId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

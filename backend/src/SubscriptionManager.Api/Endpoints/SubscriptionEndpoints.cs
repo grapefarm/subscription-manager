@@ -140,8 +140,10 @@ public static class SubscriptionEndpoints
                 request.BillingDay,
                 request.BillingMonth,
                 request.Category,
+                request.Notes,
                 out var cycle,
-                out var normalizedCurrency);
+                out var normalizedCurrency,
+                out var normalizedNotes);
 
             if (validationError is not null)
             {
@@ -164,6 +166,7 @@ public static class SubscriptionEndpoints
                 Status = SubscriptionStatus.Active,
                 RemindBeforeDays = Math.Clamp(request.RemindBeforeDays ?? 3, 0, 30),
                 StartDate = request.StartDate ?? today,
+                Notes = normalizedNotes,
                 CreatedAt = now,
                 UpdatedAt = now
             };
@@ -204,8 +207,10 @@ public static class SubscriptionEndpoints
                 request.BillingDay,
                 request.BillingMonth,
                 request.Category,
+                request.Notes,
                 out var cycle,
-                out var normalizedCurrency);
+                out var normalizedCurrency,
+                out var normalizedNotes);
 
             if (validationError is not null)
             {
@@ -220,6 +225,7 @@ public static class SubscriptionEndpoints
             sub.BillingMonth = cycle == SubscriptionCycle.Yearly ? request.BillingMonth : null;
             sub.Category = request.Category.Trim();
             sub.RemindBeforeDays = Math.Clamp(request.RemindBeforeDays ?? sub.RemindBeforeDays, 0, 30);
+            sub.Notes = normalizedNotes;
             sub.UpdatedAt = DateTimeOffset.UtcNow;
 
             await db.SaveChangesAsync(ct);
@@ -355,11 +361,19 @@ public static class SubscriptionEndpoints
         int billingDay,
         int? billingMonth,
         string? category,
+        string? notesInput,
         out SubscriptionCycle cycle,
-        out string normalizedCurrency)
+        out string normalizedCurrency,
+        out string? normalizedNotes)
     {
         cycle = SubscriptionCycle.Monthly;
         normalizedCurrency = "TWD";
+        normalizedNotes = string.IsNullOrWhiteSpace(notesInput) ? null : notesInput.Trim();
+
+        if (normalizedNotes is not null && normalizedNotes.Length > 200)
+        {
+            return "備註最多 200 字。";
+        }
 
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -467,6 +481,7 @@ public static class SubscriptionEndpoints
             s.RemindBeforeDays,
             s.StartDate,
             s.LastUsedDate,
+            s.Notes,
             SubscriptionCalculator.ToMonthlyEquivalent(s.Amount, s.Cycle),
             nextDate,
             nextDate.DayNumber - today.DayNumber,
