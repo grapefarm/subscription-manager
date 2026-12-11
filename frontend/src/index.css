@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #FBFCFB;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #E6EFE9;
+  --color-surface-hover: #F2F6F3;
+  --color-surface-pressed: #E6EFE9;
+  --color-inverse: #17352B;
+  --color-inverse-hover: #1E4536;
+
+  --color-ink: #14201B;
+  --color-ink-secondary: #526158;
+  --color-ink-tertiary: #6B7A70;
+  --color-ink-disabled: #9AA79E;
+  --color-ink-inverse: #FFFFFF;
+  --color-ink-inverse-secondary: #BFD3C7;
+
+  --color-border: #E3EAE5;
+  --color-border-subtle: #EDF0ED;
+  --color-border-strong: #CBD8CF;
+  --color-border-inverse: #2A5240;
+
+  --color-primary: #17352B;
+  --color-primary-foreground: #FFFFFF;
+  --color-accent-soft: #E6EFE9;
+  --color-warning: #D97706;
+  --color-warning-bg: #FDF3E3;
+  --color-danger: #B42318;
+  --color-danger-bg: #FBF0EF;
+  --color-success: #1A6B4A;
+  --color-success-bg: #EAF4EE;
+
+  --font-serif: "Noto Serif TC", "Songti TC", serif;
+  --font-sans: "Noto Sans TC", system-ui, -apple-system, sans-serif;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  --shadow-pop: 0 8px 24px rgba(20, 32, 27, 0.10);
+  --shadow-bar: 0 -1px 0 #E3EAE5;
+}
+
+:root {
+  --background: var(--color-bg);
+  --foreground: var(--color-ink);
+  --card: var(--color-surface);
+  --card-foreground: var(--color-ink);
+  --popover: var(--color-surface);
+  --popover-foreground: var(--color-ink);
+  --primary: var(--color-primary);
+  --primary-foreground: var(--color-primary-foreground);
+  --muted: var(--color-surface-subtle);
+  --muted-foreground: var(--color-ink-secondary);
+  --border: var(--color-border);
+  --input: var(--color-border);
+  --ring: var(--color-primary);
+  --destructive: var(--color-danger);
+  --radius: 10px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
