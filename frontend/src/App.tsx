@@ -7,17 +7,17 @@ export default function App() {
         <header className="flex items-center justify-between pb-6 border-b border-border-subtle">
           <div className="flex items-center gap-2 text-ink">
             <Wallet size={20} strokeWidth={1.8} aria-hidden="true" />
-            <span className="font-serif text-[20px] leading-[28px] font-bold">
+            <span className="font-serif text-h2 text-ink">
               訂閱管家
             </span>
           </div>
         </header>
 
         <main className="py-10">
-          <h1 className="font-serif text-[28px] leading-[36px] font-bold text-ink">
+          <h1 className="font-serif text-h1 text-ink">
             這個月你還沒有任何訂閱紀錄。
           </h1>
-          <p className="mt-3 text-[16px] leading-[26px] text-ink-secondary">
+          <p className="mt-3 text-body-lg text-ink-secondary">
             先加第一筆，加完你就會看到本月總花費。
           </p>
         </main>

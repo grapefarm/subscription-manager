@@ -1,6 +1,6 @@
 @SubscriptionManager.Api_HostAddress = http://localhost:5042
 
-GET {{SubscriptionManager.Api_HostAddress}}/weatherforecast/
+GET {{SubscriptionManager.Api_HostAddress}}/health
 Accept: application/json
 
 ###
