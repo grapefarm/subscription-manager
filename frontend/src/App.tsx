@@ -553,7 +553,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-ink text-ink-inverse text-body-sm shadow-[var(--shadow-pop)]"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-ink text-ink-inverse text-body-sm shadow-pop"
         >
           {toast}
         </div>

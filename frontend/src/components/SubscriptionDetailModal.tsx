@@ -43,7 +43,7 @@ export function SubscriptionDetailModal({
       aria-label={`${detail.name} 詳細資訊`}
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
     >
-      <div className="w-full max-w-lg bg-surface border border-border rounded-xl p-6 shadow-[var(--shadow-pop)] max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-lg bg-surface border border-border rounded-xl p-6 shadow-pop max-h-full overflow-y-auto">
         <div className="flex items-center justify-between pb-4 border-b border-border-subtle">
           <div className="flex items-center gap-3">
             <BrandBadge name={detail.name} />

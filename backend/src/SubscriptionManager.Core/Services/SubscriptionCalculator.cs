@@ -4,6 +4,9 @@ namespace SubscriptionManager.Core.Services;
 
 public static class SubscriptionCalculator
 {
+    public static DateOnly GetTaipeiToday() =>
+        DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
+
     public static decimal ToMonthlyEquivalent(decimal amount, SubscriptionCycle cycle) =>
         cycle switch
         {
@@ -35,11 +38,13 @@ public static class SubscriptionCalculator
         DateOnly startDate,
         DateOnly asOfDate)
     {
+        var effectiveAsOf = asOfDate < startDate ? startDate : asOfDate;
+
         return cycle switch
         {
-            SubscriptionCycle.Monthly => CalculateMonthlyNext(billingDay, asOfDate),
-            SubscriptionCycle.Quarterly => CalculateQuarterlyNext(billingDay, startDate, asOfDate),
-            SubscriptionCycle.Yearly => CalculateYearlyNext(billingDay, billingMonth ?? startDate.Month, asOfDate),
+            SubscriptionCycle.Monthly => CalculateMonthlyNext(billingDay, effectiveAsOf),
+            SubscriptionCycle.Quarterly => CalculateQuarterlyNext(billingDay, startDate, effectiveAsOf),
+            SubscriptionCycle.Yearly => CalculateYearlyNext(billingDay, billingMonth ?? startDate.Month, effectiveAsOf),
             _ => throw new ArgumentOutOfRangeException(nameof(cycle), cycle, null)
         };
     }

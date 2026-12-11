@@ -120,6 +120,84 @@ public class SubscriptionCrudTests(TestWebApplicationFactory factory)
         Assert.Equal(HttpStatusCode.BadRequest, missingBillingMonth.StatusCode);
     }
 
+    [Theory]
+    [InlineData("5")]
+    [InlineData("1")]
+    [InlineData("Monthly, Yearly")]
+    public async Task CreateSubscription_NumericOrCompositeCycle_ReturnsBadRequestWithoutCorruptingAccount(string invalidCycle)
+    {
+        var client = await CreateRegisteredClientAsync();
+
+        var response = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest("Netflix", 390m, "TWD", invalidCycle, 15, null, "影音", 3, null));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var listResponse = await client.GetAsync("/api/subscriptions");
+        Assert.Equal(HttpStatusCode.OK, listResponse.StatusCode);
+        var items = await listResponse.Content.ReadFromJsonAsync<List<SubscriptionDto>>();
+        Assert.NotNull(items);
+        Assert.Empty(items);
+
+        var summaryResponse = await client.GetAsync("/api/subscriptions/summary");
+        Assert.Equal(HttpStatusCode.OK, summaryResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task CreateSubscription_ExceedingLengthOrPrecisionLimits_ReturnsBadRequest()
+    {
+        var client = await CreateRegisteredClientAsync();
+
+        var oversizedAmount = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest("Netflix", 100_000_000_000_000_000m, "TWD", "monthly", 15, null, "影音", 3, null));
+        Assert.Equal(HttpStatusCode.BadRequest, oversizedAmount.StatusCode);
+
+        var longName = new string('A', 200);
+        var oversizedName = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest(longName, 390m, "TWD", "monthly", 15, null, "影音", 3, null));
+        Assert.Equal(HttpStatusCode.BadRequest, oversizedName.StatusCode);
+
+        var invalidCurrency = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest("Netflix", 390m, "TOOLONGCUR", "monthly", 15, null, "影音", 3, null));
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCurrency.StatusCode);
+    }
+
+    [Fact]
+    public async Task UserIsolation_OtherUserCannotReadOrMutateOwnersSubscription()
+    {
+        var clientA = await CreateRegisteredClientAsync();
+        var clientB = await CreateRegisteredClientAsync();
+
+        var createResponse = await clientA.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest("Netflix", 390m, "TWD", "monthly", 15, null, "影音", 3, null));
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        var created = await createResponse.Content.ReadFromJsonAsync<SubscriptionDto>();
+        Assert.NotNull(created);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.GetAsync($"/api/subscriptions/{created.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PutAsJsonAsync(
+            $"/api/subscriptions/{created.Id}",
+            new UpdateSubscriptionRequest("Hacked", 1m, "TWD", "monthly", 1, null, "其他", 3))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PostAsync($"/api/subscriptions/{created.Id}/cancel", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PostAsync($"/api/subscriptions/{created.Id}/reactivate", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.PostAsync($"/api/subscriptions/{created.Id}/check-in", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await clientB.DeleteAsync($"/api/subscriptions/{created.Id}")).StatusCode);
+
+        var bList = await clientB.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(bList);
+        Assert.Empty(bList);
+
+        var aItem = await clientA.GetFromJsonAsync<SubscriptionDetailDto>($"/api/subscriptions/{created.Id}");
+        Assert.NotNull(aItem);
+        Assert.Equal("Netflix", aItem.Name);
+        Assert.Equal("active", aItem.Status);
+    }
+
     [Fact]
     public async Task DemoAccount_ResetsDaily_RestoringFiveDefaultSubscriptions()
     {

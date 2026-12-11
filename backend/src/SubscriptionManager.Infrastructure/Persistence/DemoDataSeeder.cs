@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using SubscriptionManager.Core.Constants;
 using SubscriptionManager.Core.Entities;
+using SubscriptionManager.Core.Services;
 using SubscriptionManager.Infrastructure.Identity;
 
 namespace SubscriptionManager.Infrastructure.Persistence;
@@ -9,7 +10,7 @@ namespace SubscriptionManager.Infrastructure.Persistence;
 public static class DemoDataSeeder
 {
     public static DateOnly GetTaipeiToday() =>
-        DateOnly.FromDateTime(DateTime.UtcNow.AddHours(8));
+        SubscriptionCalculator.GetTaipeiToday();
 
     public static async Task SeedAsync(
         ApplicationDbContext db,

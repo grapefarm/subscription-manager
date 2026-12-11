@@ -135,18 +135,20 @@ public static class SubscriptionEndpoints
             var validationError = ValidateRequest(
                 request.Name,
                 request.Amount,
+                request.Currency,
                 request.Cycle,
                 request.BillingDay,
                 request.BillingMonth,
                 request.Category,
-                out var cycle);
+                out var cycle,
+                out var normalizedCurrency);
 
             if (validationError is not null)
             {
                 return Results.BadRequest(new { message = validationError });
             }
 
-            var today = DemoDataSeeder.GetTaipeiToday();
+            var today = SubscriptionCalculator.GetTaipeiToday();
             var now = DateTimeOffset.UtcNow;
 
             var entity = new Subscription
@@ -154,7 +156,7 @@ public static class SubscriptionEndpoints
                 UserId = userId,
                 Name = request.Name.Trim(),
                 Amount = decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero),
-                Currency = string.IsNullOrWhiteSpace(request.Currency) ? "TWD" : request.Currency.Trim().ToUpperInvariant(),
+                Currency = normalizedCurrency,
                 Cycle = cycle,
                 BillingDay = request.BillingDay,
                 BillingMonth = cycle == SubscriptionCycle.Yearly ? request.BillingMonth : null,
@@ -197,11 +199,13 @@ public static class SubscriptionEndpoints
             var validationError = ValidateRequest(
                 request.Name,
                 request.Amount,
+                request.Currency,
                 request.Cycle,
                 request.BillingDay,
                 request.BillingMonth,
                 request.Category,
-                out var cycle);
+                out var cycle,
+                out var normalizedCurrency);
 
             if (validationError is not null)
             {
@@ -210,7 +214,7 @@ public static class SubscriptionEndpoints
 
             sub.Name = request.Name.Trim();
             sub.Amount = decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero);
-            sub.Currency = string.IsNullOrWhiteSpace(request.Currency) ? "TWD" : request.Currency.Trim().ToUpperInvariant();
+            sub.Currency = normalizedCurrency;
             sub.Cycle = cycle;
             sub.BillingDay = request.BillingDay;
             sub.BillingMonth = cycle == SubscriptionCycle.Yearly ? request.BillingMonth : null;
@@ -344,29 +348,58 @@ public static class SubscriptionEndpoints
     }
 
     private static string? ValidateRequest(
-        string name,
+        string? name,
         decimal amount,
-        string cycleInput,
+        string? currencyInput,
+        string? cycleInput,
         int billingDay,
         int? billingMonth,
-        string category,
-        out SubscriptionCycle cycle)
+        string? category,
+        out SubscriptionCycle cycle,
+        out string normalizedCurrency)
     {
         cycle = SubscriptionCycle.Monthly;
+        normalizedCurrency = "TWD";
 
         if (string.IsNullOrWhiteSpace(name))
         {
             return "請輸入服務名稱。";
         }
 
-        if (amount <= 0)
+        if (name.Trim().Length > 120)
         {
-            return "金額必須大於 0。";
+            return "服務名稱最多 120 字。";
         }
 
-        if (!Enum.TryParse(cycleInput, ignoreCase: true, out cycle))
+        if (amount <= 0 || amount > 999_999_999.99m)
         {
-            return "扣款週期必須為 monthly、quarterly 或 yearly。";
+            return "金額必須介於 0.01 到 999,999,999.99 之間。";
+        }
+
+        if (!string.IsNullOrWhiteSpace(currencyInput))
+        {
+            var trimmedCurrency = currencyInput.Trim().ToUpperInvariant();
+            if (trimmedCurrency.Length != 3 || !trimmedCurrency.All(char.IsAsciiLetter))
+            {
+                return "幣別必須為 3 碼英文字母（例如 TWD）。";
+            }
+            normalizedCurrency = trimmedCurrency;
+        }
+
+        var normalizedCycle = cycleInput?.Trim().ToLowerInvariant();
+        switch (normalizedCycle)
+        {
+            case "monthly":
+                cycle = SubscriptionCycle.Monthly;
+                break;
+            case "quarterly":
+                cycle = SubscriptionCycle.Quarterly;
+                break;
+            case "yearly":
+                cycle = SubscriptionCycle.Yearly;
+                break;
+            default:
+                return "扣款週期必須為 monthly、quarterly 或 yearly。";
         }
 
         if (billingDay is < 1 or > 31)
