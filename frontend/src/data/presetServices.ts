@@ -1,4 +1,4 @@
-import type { SubscriptionCycle } from '../utils/subscriptionMath';
+import type { SubscriptionCycle } from '../utils/format';
 
 export interface PresetService {
   id: string;

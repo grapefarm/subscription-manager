@@ -1,10 +1,11 @@
-import type { SubscriptionCycle } from '../utils/subscriptionMath';
+import type { SubscriptionCycle } from '../utils/format';
 import {
   authorizedFetch,
   parseErrorMessage,
   type AuthResponse,
   type SubscriptionDetail,
   type SubscriptionItem,
+  type SubscriptionSummary,
 } from './auth';
 
 export interface SaveSubscriptionInput {
@@ -16,6 +17,18 @@ export interface SaveSubscriptionInput {
   billingMonth: number | null;
   category: string;
   remindBeforeDays?: number;
+  notes?: string | null;
+}
+
+export async function fetchSubscriptionSummary(
+  auth: AuthResponse,
+  onAuthChanged: (next: AuthResponse | null) => void
+): Promise<SubscriptionSummary> {
+  const res = await authorizedFetch('/api/subscriptions/summary', auth, onAuthChanged);
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, '無法載入總額摘要。'));
+  }
+  return (await res.json()) as SubscriptionSummary;
 }
 
 export async function fetchSubscriptionDetail(

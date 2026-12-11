@@ -1,4 +1,4 @@
-import type { SubscriptionCycle, SubscriptionStatus } from '../utils/subscriptionMath';
+import type { SubscriptionCycle, SubscriptionStatus } from '../utils/format';
 
 export interface AuthUser {
   id: string;
@@ -25,15 +25,31 @@ export interface SubscriptionItem {
   remindBeforeDays: number;
   startDate: string;
   lastUsedDate: string | null;
-  monthlyEquivalent: number;
+  monthlyAverage: number;
   nextBillingDate: string;
   daysUntilBilling: number;
   yearlySavings: number;
 }
 
 export interface SubscriptionDetail extends SubscriptionItem {
+  notes: string | null;
   estimatedTotalPaid: number;
   daysSinceLastUsed: number | null;
+}
+
+export interface NextBillingSummary {
+  id: string;
+  name: string;
+  amount: number;
+  currency: string;
+  nextBillingDate: string;
+  daysUntilBilling: number;
+}
+
+export interface SubscriptionSummary {
+  monthlyTotal: number;
+  activeCount: number;
+  nextBilling: NextBillingSummary | null;
 }
 
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000';
