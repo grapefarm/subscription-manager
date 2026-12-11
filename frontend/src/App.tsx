@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronRight, Wallet } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ChevronRight, Plus, Wallet } from 'lucide-react';
 import {
   fetchSubscriptions,
   loadStoredAuth,
@@ -8,9 +8,22 @@ import {
   registerAccount,
   saveStoredAuth,
   type AuthResponse,
+  type SubscriptionDetail,
   type SubscriptionItem,
 } from './api/auth';
+import {
+  cancelSubscription,
+  checkInSubscription,
+  createSubscription,
+  fetchSubscriptionDetail,
+  reactivateSubscription,
+  updateSubscription,
+  type SaveSubscriptionInput,
+} from './api/subscriptions';
 import { BrandBadge } from './components/BrandBadge';
+import { SubscriptionDetailModal } from './components/SubscriptionDetailModal';
+import { SubscriptionFormModal } from './components/SubscriptionFormModal';
+import { calculateMonthlyTotal, formatCurrencyTwd } from './utils/subscriptionMath';
 
 const CYCLE_LABEL: Record<SubscriptionItem['cycle'], string> = {
   monthly: '每月',
@@ -29,8 +42,25 @@ export default function App() {
   const [subscriptions, setSubscriptions] = useState<SubscriptionItem[]>([]);
   const [loadingSubs, setLoadingSubs] = useState(false);
   const [subsError, setSubsError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'active' | 'cancelled'>('active');
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<SubscriptionItem | null>(null);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const [selectedDetail, setSelectedDetail] = useState<SubscriptionDetail | null>(null);
+  const [detailSubmitting, setDetailSubmitting] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
 
   const authSessionKey = auth ? `${auth.user.id}:${auth.user.email}` : null;
+
+  const reloadSubscriptions = useCallback(async (currentAuth: AuthResponse) => {
+    const items = await fetchSubscriptions(currentAuth, (nextAuth) => {
+      setAuth(nextAuth);
+    });
+    setSubscriptions(items);
+  }, []);
 
   useEffect(() => {
     if (!authSessionKey) {
@@ -76,6 +106,13 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authSessionKey]);
 
+  function showToast(message: string) {
+    setToast(message);
+    setTimeout(() => {
+      setToast((prev) => (prev === message ? null : prev));
+    }, 3000);
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setSubmitting(true);
@@ -114,14 +151,105 @@ export default function App() {
     saveStoredAuth(null);
     setAuth(null);
     setSubscriptions([]);
+    setSelectedDetail(null);
+    setFormOpen(false);
     setEmail('');
     setPassword('');
     setAuthError(null);
   }
 
+  async function handleOpenDetail(item: SubscriptionItem) {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth) return;
+
+    try {
+      const detail = await fetchSubscriptionDetail(item.id, currentAuth, setAuth);
+      setSelectedDetail(detail);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : '無法讀取詳細資料');
+    }
+  }
+
+  async function handleSaveSubscription(input: SaveSubscriptionInput) {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth) return;
+
+    setFormSubmitting(true);
+    setFormError(null);
+
+    try {
+      if (editingItem) {
+        await updateSubscription(editingItem.id, input, currentAuth, setAuth);
+        showToast('已更新訂閱資料');
+      } else {
+        await createSubscription(input, currentAuth, setAuth);
+        showToast('已新增訂閱');
+      }
+      await reloadSubscriptions(loadStoredAuth() ?? currentAuth);
+      setFormOpen(false);
+      setEditingItem(null);
+    } catch (err: unknown) {
+      setFormError(err instanceof Error ? err.message : '儲存失敗');
+    } finally {
+      setFormSubmitting(false);
+    }
+  }
+
+  async function handleCheckIn() {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth || !selectedDetail) return;
+
+    setDetailSubmitting(true);
+    try {
+      const updated = await checkInSubscription(selectedDetail.id, currentAuth, setAuth);
+      setSelectedDetail(updated);
+      await reloadSubscriptions(loadStoredAuth() ?? currentAuth);
+      showToast('已記錄今天有使用');
+    } finally {
+      setDetailSubmitting(false);
+    }
+  }
+
+  async function handleConfirmCancel() {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth || !selectedDetail) return;
+
+    setDetailSubmitting(true);
+    try {
+      await cancelSubscription(selectedDetail.id, currentAuth, setAuth);
+      await reloadSubscriptions(loadStoredAuth() ?? currentAuth);
+      setSelectedDetail(null);
+      showToast('已將訂閱移至已取消');
+    } finally {
+      setDetailSubmitting(false);
+    }
+  }
+
+  async function handleReactivate() {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth || !selectedDetail) return;
+
+    setDetailSubmitting(true);
+    try {
+      await reactivateSubscription(selectedDetail.id, currentAuth, setAuth);
+      await reloadSubscriptions(loadStoredAuth() ?? currentAuth);
+      setSelectedDetail(null);
+      setActiveTab('active');
+      showToast('已重新啟用訂閱');
+    } finally {
+      setDetailSubmitting(false);
+    }
+  }
+
+  const activeItems = subscriptions.filter((s) => s.status === 'active');
+  const cancelledItems = subscriptions.filter((s) => s.status === 'cancelled');
+  const displayedItems = activeTab === 'active' ? activeItems : cancelledItems;
+  const monthlyTotal = calculateMonthlyTotal(subscriptions);
+  const nextBillingItem = activeItems[0] ?? null;
+
   return (
     <div className="min-h-screen bg-bg text-ink">
-      <div className="max-w-[640px] mx-auto px-4 py-6">
+      <div className="max-w-[640px] mx-auto px-4 py-6 pb-12">
         <header className="flex items-center justify-between pb-6 border-b border-border-subtle">
           <div className="flex items-center gap-2 text-ink">
             <Wallet size={20} strokeWidth={1.8} aria-hidden="true" />
@@ -247,13 +375,67 @@ export default function App() {
             </section>
           </main>
         ) : (
-          <main className="py-8">
-            <h1 className="font-serif text-h1 text-ink">
-              已登入，目前共有 {subscriptions.length} 筆訂閱。
-            </h1>
-            <p className="mt-2 text-body-sm text-ink-secondary">
-              帳號：{auth.user.email}
-            </p>
+          <main className="py-6">
+            <section className="space-y-2">
+              <p className="text-label text-ink-secondary">本月總花費（月均估算）</p>
+              <p className="text-amount-xl text-ink tabular-nums">
+                {formatCurrencyTwd(monthlyTotal)}
+              </p>
+              <p className="text-body-sm text-ink-secondary">
+                共 {activeItems.length} 筆使用中訂閱
+                {nextBillingItem
+                  ? ` · 下一筆 ${nextBillingItem.name}（${
+                      nextBillingItem.daysUntilBilling === 0
+                        ? '今天'
+                        : `${nextBillingItem.daysUntilBilling} 天後`
+                    }）`
+                  : ''}
+              </p>
+            </section>
+
+            <div className="mt-6 flex items-center justify-between border-b border-border-subtle">
+              <div role="tablist" className="flex gap-6">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'active'}
+                  onClick={() => setActiveTab('active')}
+                  className={`pb-3 text-label cursor-pointer ${
+                    activeTab === 'active'
+                      ? 'text-ink border-b-2 border-primary'
+                      : 'text-ink-secondary'
+                  }`}
+                >
+                  使用中 ({activeItems.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'cancelled'}
+                  onClick={() => setActiveTab('cancelled')}
+                  className={`pb-3 text-label cursor-pointer ${
+                    activeTab === 'cancelled'
+                      ? 'text-ink border-b-2 border-primary'
+                      : 'text-ink-secondary'
+                  }`}
+                >
+                  已取消 ({cancelledItems.length})
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingItem(null);
+                  setFormError(null);
+                  setFormOpen(true);
+                }}
+                className="inline-flex items-center gap-1 h-11 px-4 mb-2 rounded-full bg-inverse hover:bg-inverse-hover text-ink-inverse text-label cursor-pointer"
+              >
+                <Plus size={20} strokeWidth={1.8} aria-hidden="true" />
+                <span>新增訂閱</span>
+              </button>
+            </div>
 
             {subsError && (
               <p role="alert" className="mt-4 text-caption text-danger">
@@ -267,41 +449,115 @@ export default function App() {
                 <div className="h-16 rounded-md bg-surface-subtle" />
                 <div className="h-16 rounded-md bg-surface-subtle" />
               </div>
+            ) : displayedItems.length === 0 ? (
+              <div className="py-10 text-center">
+                <p className="text-body-lg text-ink-secondary">
+                  {activeTab === 'active'
+                    ? '這個月你還沒有任何使用中的訂閱紀錄。'
+                    : '目前沒有已取消的訂閱。'}
+                </p>
+              </div>
             ) : (
-              <ul className="mt-6 divide-y divide-border-subtle">
-                {subscriptions.map((sub) => (
-                  <li
-                    key={sub.id}
-                    className="flex items-center justify-between py-3 hover:bg-surface-hover transition-colors duration-150"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <BrandBadge name={sub.name} />
-                      <div className="min-w-0">
-                        <p className="text-body font-medium text-ink truncate">{sub.name}</p>
-                        <p className="text-caption text-ink-secondary">
-                          {CYCLE_LABEL[sub.cycle]} {sub.billingDay} 號扣款 · {sub.category}
-                        </p>
-                      </div>
-                    </div>
+              <ul className="divide-y divide-border-subtle">
+                {displayedItems.map((sub) => {
+                  const isDueSoon =
+                    sub.status === 'active' && sub.daysUntilBilling >= 0 && sub.daysUntilBilling <= 3;
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-amount text-ink tabular-nums">
-                        {sub.currency} {sub.amount.toLocaleString('en-US')}
-                      </span>
-                      <ChevronRight
-                        size={20}
-                        strokeWidth={1.8}
-                        className="text-ink-tertiary"
-                        aria-hidden="true"
-                      />
-                    </div>
-                  </li>
-                ))}
+                  return (
+                    <li key={sub.id}>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenDetail(sub)}
+                        className="w-full min-h-16 flex items-center justify-between py-3 hover:bg-surface-hover transition-colors duration-150 text-left cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <BrandBadge name={sub.name} />
+                          <div className="min-w-0">
+                            <p
+                              className={`text-body font-medium truncate ${
+                                sub.status === 'cancelled' ? 'text-ink-tertiary' : 'text-ink'
+                              }`}
+                            >
+                              {sub.name}
+                            </p>
+                            <p className="text-caption text-ink-secondary flex items-center gap-1">
+                              {isDueSoon && (
+                                <span
+                                  aria-hidden="true"
+                                  className="inline-block w-1.5 h-1.5 rounded-full bg-warning"
+                                />
+                              )}
+                              <span>
+                                {CYCLE_LABEL[sub.cycle]} {sub.billingDay} 號扣款 · {sub.category}
+                                {isDueSoon ? ` · ${sub.daysUntilBilling} 天後` : ''}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-amount tabular-nums ${
+                              sub.status === 'cancelled' ? 'text-ink-tertiary' : 'text-ink'
+                            }`}
+                          >
+                            {formatCurrencyTwd(sub.amount, sub.currency)}
+                          </span>
+                          <ChevronRight
+                            size={20}
+                            strokeWidth={1.8}
+                            className="text-ink-tertiary"
+                            aria-hidden="true"
+                          />
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </main>
         )}
       </div>
+
+      {formOpen && (
+        <SubscriptionFormModal
+          initialItem={editingItem}
+          submitting={formSubmitting}
+          error={formError}
+          onClose={() => {
+            setFormOpen(false);
+            setEditingItem(null);
+          }}
+          onSubmit={handleSaveSubscription}
+        />
+      )}
+
+      {selectedDetail && (
+        <SubscriptionDetailModal
+          detail={selectedDetail}
+          submitting={detailSubmitting}
+          onClose={() => setSelectedDetail(null)}
+          onEdit={() => {
+            setEditingItem(selectedDetail);
+            setSelectedDetail(null);
+            setFormError(null);
+            setFormOpen(true);
+          }}
+          onCheckIn={handleCheckIn}
+          onConfirmCancel={handleConfirmCancel}
+          onReactivate={handleReactivate}
+        />
+      )}
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-ink text-ink-inverse text-body-sm shadow-[var(--shadow-pop)]"
+        >
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

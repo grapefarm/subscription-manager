@@ -3,16 +3,104 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import App from './App';
+import type { SubscriptionItem } from './api/auth';
 
 const API_BASE = 'http://localhost:5000';
 
-const SEEDED_SUBSCRIPTIONS = [
-  { id: '1', name: 'Netflix', amount: 390, currency: 'TWD', cycle: 'monthly', billingDay: 15, billingMonth: null, category: '影音', status: 'active', remindBeforeDays: 3, startDate: '2026-06-01', lastUsedDate: null },
-  { id: '2', name: 'Spotify', amount: 149, currency: 'TWD', cycle: 'monthly', billingDay: 20, billingMonth: null, category: '音樂', status: 'active', remindBeforeDays: 3, startDate: '2026-02-01', lastUsedDate: null },
-  { id: '3', name: 'YouTube', amount: 199, currency: 'TWD', cycle: 'monthly', billingDay: 25, billingMonth: null, category: '影音', status: 'active', remindBeforeDays: 3, startDate: '2026-04-01', lastUsedDate: null },
-  { id: '4', name: 'iCloud+', amount: 300, currency: 'TWD', cycle: 'yearly', billingDay: 10, billingMonth: 6, category: '雲端', status: 'active', remindBeforeDays: 3, startDate: '2025-10-01', lastUsedDate: null },
-  { id: '5', name: 'ChatGPT', amount: 650, currency: 'TWD', cycle: 'monthly', billingDay: 5, billingMonth: null, category: '工具', status: 'active', remindBeforeDays: 3, startDate: '2026-08-01', lastUsedDate: null },
+const INITIAL_SUBSCRIPTIONS: SubscriptionItem[] = [
+  {
+    id: '1',
+    name: 'Netflix',
+    amount: 390,
+    currency: 'TWD',
+    cycle: 'monthly',
+    billingDay: 15,
+    billingMonth: null,
+    category: '影音',
+    status: 'active',
+    remindBeforeDays: 3,
+    startDate: '2026-06-01',
+    lastUsedDate: null,
+    monthlyEquivalent: 390,
+    nextBillingDate: '2026-12-15',
+    daysUntilBilling: 4,
+    yearlySavings: 4680,
+  },
+  {
+    id: '2',
+    name: 'Spotify',
+    amount: 149,
+    currency: 'TWD',
+    cycle: 'monthly',
+    billingDay: 20,
+    billingMonth: null,
+    category: '音樂',
+    status: 'active',
+    remindBeforeDays: 3,
+    startDate: '2026-02-01',
+    lastUsedDate: null,
+    monthlyEquivalent: 149,
+    nextBillingDate: '2026-12-20',
+    daysUntilBilling: 9,
+    yearlySavings: 1788,
+  },
+  {
+    id: '3',
+    name: 'YouTube',
+    amount: 199,
+    currency: 'TWD',
+    cycle: 'monthly',
+    billingDay: 25,
+    billingMonth: null,
+    category: '影音',
+    status: 'active',
+    remindBeforeDays: 3,
+    startDate: '2026-04-01',
+    lastUsedDate: null,
+    monthlyEquivalent: 199,
+    nextBillingDate: '2026-12-25',
+    daysUntilBilling: 14,
+    yearlySavings: 2388,
+  },
+  {
+    id: '4',
+    name: 'iCloud+',
+    amount: 300,
+    currency: 'TWD',
+    cycle: 'yearly',
+    billingDay: 10,
+    billingMonth: 6,
+    category: '雲端',
+    status: 'active',
+    remindBeforeDays: 3,
+    startDate: '2025-10-01',
+    lastUsedDate: null,
+    monthlyEquivalent: 25,
+    nextBillingDate: '2027-06-10',
+    daysUntilBilling: 181,
+    yearlySavings: 300,
+  },
+  {
+    id: '5',
+    name: 'ChatGPT',
+    amount: 650,
+    currency: 'TWD',
+    cycle: 'monthly',
+    billingDay: 5,
+    billingMonth: null,
+    category: '工具',
+    status: 'active',
+    remindBeforeDays: 3,
+    startDate: '2026-08-01',
+    lastUsedDate: null,
+    monthlyEquivalent: 650,
+    nextBillingDate: '2027-01-05',
+    daysUntilBilling: 25,
+    yearlySavings: 7800,
+  },
 ];
+
+let dbItems: SubscriptionItem[] = [];
 
 const server = setupServer(
   http.post(`${API_BASE}/api/auth/demo`, () =>
@@ -29,15 +117,60 @@ const server = setupServer(
       { status: 401 }
     )
   ),
-  http.get(`${API_BASE}/api/subscriptions`, () =>
-    HttpResponse.json(SEEDED_SUBSCRIPTIONS)
-  )
+  http.get(`${API_BASE}/api/subscriptions`, () => HttpResponse.json(dbItems)),
+  http.get(`${API_BASE}/api/subscriptions/:id`, ({ params }) => {
+    const item = dbItems.find((s) => s.id === params.id);
+    if (!item) return new HttpResponse(null, { status: 404 });
+    return HttpResponse.json({
+      ...item,
+      estimatedTotalPaid: item.amount * 3,
+      daysSinceLastUsed: 2,
+    });
+  }),
+  http.post(`${API_BASE}/api/subscriptions`, async ({ request }) => {
+    const body = (await request.json()) as {
+      name: string;
+      amount: number;
+      cycle: 'monthly' | 'quarterly' | 'yearly';
+      billingDay: number;
+      billingMonth: number | null;
+      category: string;
+    };
+    const created: SubscriptionItem = {
+      id: String(dbItems.length + 1),
+      name: body.name,
+      amount: body.amount,
+      currency: 'TWD',
+      cycle: body.cycle,
+      billingDay: body.billingDay,
+      billingMonth: body.billingMonth,
+      category: body.category,
+      status: 'active',
+      remindBeforeDays: 3,
+      startDate: '2026-12-11',
+      lastUsedDate: null,
+      monthlyEquivalent: body.amount,
+      nextBillingDate: '2026-12-28',
+      daysUntilBilling: 17,
+      yearlySavings: body.amount * 12,
+    };
+    dbItems = [...dbItems, created];
+    return HttpResponse.json(created, { status: 201 });
+  }),
+  http.post(`${API_BASE}/api/subscriptions/:id/cancel`, ({ params }) => {
+    dbItems = dbItems.map((s) =>
+      s.id === params.id ? { ...s, status: 'cancelled' } : s
+    );
+    const updated = dbItems.find((s) => s.id === params.id);
+    return HttpResponse.json(updated);
+  })
 );
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 
 beforeEach(() => {
   localStorage.clear();
+  dbItems = INITIAL_SUBSCRIPTIONS.map((s) => ({ ...s }));
 });
 
 afterEach(() => {
@@ -46,22 +179,19 @@ afterEach(() => {
 
 afterAll(() => server.close());
 
-describe('App Auth & Demo Account', () => {
-  it('renders login form and logs in with Demo account to display 5 seeded subscriptions', async () => {
+describe('App Auth, CRUD & Cancel Flow', () => {
+  it('logs in with Demo account and displays NT$1,413 monthly total and 5 subscriptions', async () => {
     render(<App />);
 
-    expect(screen.getByText('訂閱管家')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
 
     await waitFor(() => {
-      expect(screen.getByText('已登入，目前共有 5 筆訂閱。')).toBeInTheDocument();
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
     });
 
     expect(screen.getByText('Netflix')).toBeInTheDocument();
-    expect(screen.getByText('Spotify')).toBeInTheDocument();
-    expect(screen.getByText('YouTube')).toBeInTheDocument();
+    expect(screen.getByText('NT$390')).toBeInTheDocument();
     expect(screen.getByText('iCloud+')).toBeInTheDocument();
-    expect(screen.getByText('ChatGPT')).toBeInTheDocument();
   });
 
   it('shows error message when password login fails', async () => {
@@ -78,6 +208,55 @@ describe('App Auth & Demo Account', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent('帳號或密碼錯誤，請再試一次。');
     });
+  });
+
+  it('creates a subscription from preset search and updates monthly total', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '新增訂閱' }));
+    fireEvent.change(screen.getByLabelText('輸入服務名稱'), {
+      target: { value: 'Dis' },
+    });
+
+    fireEvent.click(screen.getByText('Disney+'));
+    fireEvent.click(screen.getByRole('button', { name: '儲存' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,683')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Disney+')).toBeInTheDocument();
+  });
+
+  it('shows monthly and yearly savings when cancelling a subscription and recalculates total', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Netflix'));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '我想取消這個訂閱' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '我想取消這個訂閱' }));
+    expect(
+      screen.getByText('取消後每個月省 NT$390，一年省 NT$4,680。')
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '我已在官方取消' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,023')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('tab', { name: '已取消 (1)' })).toBeInTheDocument();
   });
 
   it('refreshes token and retries subscriptions fetch when receiving 401', async () => {
@@ -97,7 +276,7 @@ describe('App Auth & Demo Account', () => {
           return new HttpResponse(null, { status: 401 });
         }
         if (request.headers.get('Authorization') === 'Bearer new-access-token') {
-          return HttpResponse.json(SEEDED_SUBSCRIPTIONS);
+          return HttpResponse.json(dbItems);
         }
         return new HttpResponse(null, { status: 401 });
       }),
@@ -114,7 +293,7 @@ describe('App Auth & Demo Account', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('已登入，目前共有 5 筆訂閱。')).toBeInTheDocument();
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
     });
 
     const updated = JSON.parse(localStorage.getItem('subman_auth') ?? '{}');
