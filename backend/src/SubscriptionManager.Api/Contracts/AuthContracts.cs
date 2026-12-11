@@ -26,4 +26,8 @@ public sealed record SubscriptionDto(
     string Status,
     int RemindBeforeDays,
     DateOnly StartDate,
-    DateOnly? LastUsedDate);
+    DateOnly? LastUsedDate,
+    decimal MonthlyEquivalent,
+    DateOnly NextBillingDate,
+    int DaysUntilBilling,
+    decimal YearlySavings);

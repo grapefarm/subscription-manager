@@ -1,0 +1,154 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
+using SubscriptionManager.Api.Contracts;
+using SubscriptionManager.Core.Constants;
+using SubscriptionManager.Infrastructure.Identity;
+using SubscriptionManager.Infrastructure.Persistence;
+
+namespace SubscriptionManager.UnitTests;
+
+public class SubscriptionCrudTests(TestWebApplicationFactory factory)
+    : IClassFixture<TestWebApplicationFactory>
+{
+    private async Task<HttpClient> CreateRegisteredClientAsync()
+    {
+        var client = factory.CreateClient();
+        var email = $"user_{Guid.NewGuid():N}@subman.app";
+
+        var registerResponse = await client.PostAsJsonAsync(
+            "/api/auth/register",
+            new RegisterRequest(email, "Password123"));
+
+        Assert.Equal(HttpStatusCode.Created, registerResponse.StatusCode);
+        var auth = await registerResponse.Content.ReadFromJsonAsync<AuthResponse>();
+        Assert.NotNull(auth);
+
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        return client;
+    }
+
+    [Fact]
+    public async Task CreateUpdateCancelReactivateCheckInDelete_UpdatesSummaryAndStatus()
+    {
+        var client = await CreateRegisteredClientAsync();
+
+        var createResponse = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest(
+                Name: "Netflix",
+                Amount: 390.00m,
+                Currency: "TWD",
+                Cycle: "monthly",
+                BillingDay: 15,
+                BillingMonth: null,
+                Category: "影音",
+                RemindBeforeDays: 3,
+                StartDate: new DateOnly(2026, 1, 15)));
+
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        var created = await createResponse.Content.ReadFromJsonAsync<SubscriptionDto>();
+        Assert.NotNull(created);
+        Assert.Equal(390.00m, created.MonthlyEquivalent);
+        Assert.Equal(4680.00m, created.YearlySavings);
+
+        var summary1 = await client.GetFromJsonAsync<SubscriptionSummaryDto>("/api/subscriptions/summary");
+        Assert.NotNull(summary1);
+        Assert.Equal(390.00m, summary1.MonthlyTotal);
+        Assert.Equal(1, summary1.ActiveCount);
+
+        var updateResponse = await client.PutAsJsonAsync(
+            $"/api/subscriptions/{created.Id}",
+            new UpdateSubscriptionRequest(
+                Name: "Netflix Premium",
+                Amount: 460.00m,
+                Currency: "TWD",
+                Cycle: "monthly",
+                BillingDay: 31,
+                BillingMonth: null,
+                Category: "影音",
+                RemindBeforeDays: 5));
+
+        Assert.Equal(HttpStatusCode.OK, updateResponse.StatusCode);
+
+        var checkInResponse = await client.PostAsync($"/api/subscriptions/{created.Id}/check-in", null);
+        Assert.Equal(HttpStatusCode.OK, checkInResponse.StatusCode);
+        var detail = await checkInResponse.Content.ReadFromJsonAsync<SubscriptionDetailDto>();
+        Assert.NotNull(detail);
+        Assert.Equal(0, detail.DaysSinceLastUsed);
+
+        var cancelResponse = await client.PostAsync($"/api/subscriptions/{created.Id}/cancel", null);
+        Assert.Equal(HttpStatusCode.OK, cancelResponse.StatusCode);
+
+        var summaryAfterCancel = await client.GetFromJsonAsync<SubscriptionSummaryDto>("/api/subscriptions/summary");
+        Assert.NotNull(summaryAfterCancel);
+        Assert.Equal(0.00m, summaryAfterCancel.MonthlyTotal);
+        Assert.Equal(0, summaryAfterCancel.ActiveCount);
+
+        var reactivateResponse = await client.PostAsync($"/api/subscriptions/{created.Id}/reactivate", null);
+        Assert.Equal(HttpStatusCode.OK, reactivateResponse.StatusCode);
+
+        var summaryAfterReactivate = await client.GetFromJsonAsync<SubscriptionSummaryDto>("/api/subscriptions/summary");
+        Assert.NotNull(summaryAfterReactivate);
+        Assert.Equal(460.00m, summaryAfterReactivate.MonthlyTotal);
+        Assert.Equal(1, summaryAfterReactivate.ActiveCount);
+
+        var deleteResponse = await client.DeleteAsync($"/api/subscriptions/{created.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deleteResponse.StatusCode);
+
+        var listAfterDelete = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(listAfterDelete);
+        Assert.Empty(listAfterDelete);
+    }
+
+    [Fact]
+    public async Task CreateSubscription_InvalidPayload_ReturnsBadRequest()
+    {
+        var client = await CreateRegisteredClientAsync();
+
+        var invalidAmount = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest("Test", 0m, "TWD", "monthly", 10, null, "工具", 3, null));
+        Assert.Equal(HttpStatusCode.BadRequest, invalidAmount.StatusCode);
+
+        var missingBillingMonth = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest("iCloud+", 300m, "TWD", "yearly", 10, null, "雲端", 3, null));
+        Assert.Equal(HttpStatusCode.BadRequest, missingBillingMonth.StatusCode);
+    }
+
+    [Fact]
+    public async Task DemoAccount_ResetsDaily_RestoringFiveDefaultSubscriptions()
+    {
+        var client = factory.CreateClient();
+        var demoAuthResponse = await client.PostAsync("/api/auth/demo", null);
+        Assert.Equal(HttpStatusCode.OK, demoAuthResponse.StatusCode);
+        var auth = await demoAuthResponse.Content.ReadFromJsonAsync<AuthResponse>();
+        Assert.NotNull(auth);
+
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+
+        var createExtra = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest("Temporary App", 120m, "TWD", "monthly", 5, null, "工具", 3, null));
+        Assert.Equal(HttpStatusCode.Created, createExtra.StatusCode);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var demoUser = await userManager.FindByEmailAsync(DemoAccountDefaults.Email);
+            Assert.NotNull(demoUser);
+            demoUser.LastDemoResetDate = DemoDataSeeder.GetTaipeiToday().AddDays(-1);
+            await userManager.UpdateAsync(demoUser);
+        }
+
+        var resetList = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(resetList);
+        Assert.Equal(5, resetList.Count);
+        Assert.DoesNotContain(resetList, s => s.Name == "Temporary App");
+    }
+}
