@@ -35,14 +35,9 @@ builder.Services.AddCors(options =>
 });
 
 var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
-if (string.IsNullOrWhiteSpace(jwtOptions.Secret))
+if (string.IsNullOrWhiteSpace(jwtOptions.Secret) || Encoding.UTF8.GetByteCount(jwtOptions.Secret) < 32)
 {
-    if (builder.Environment.IsProduction())
-    {
-        throw new InvalidOperationException("Jwt:Secret must be configured via environment variables in production.");
-    }
-
-    jwtOptions.Secret = "dev-only-fallback-signing-key-at-least-32-bytes";
+    throw new InvalidOperationException("Jwt:Secret must be configured and at least 32 bytes long.");
 }
 
 builder.Services.Configure<JwtOptions>(options =>
@@ -55,16 +50,14 @@ builder.Services.Configure<JwtOptions>(options =>
 });
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException("ConnectionStrings:DefaultConnection must be configured.");
+}
+
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
 {
-    if (!string.IsNullOrWhiteSpace(connectionString))
-    {
-        options.UseNpgsql(connectionString);
-    }
-    else
-    {
-        options.UseInMemoryDatabase("SubscriptionManagerDev");
-    }
+    options.UseNpgsql(connectionString);
 });
 
 builder.Services
@@ -107,7 +100,14 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
     var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-    await db.Database.EnsureCreatedAsync();
+    if (db.Database.IsRelational())
+    {
+        await db.Database.MigrateAsync();
+    }
+    else
+    {
+        await db.Database.EnsureCreatedAsync();
+    }
     await DemoDataSeeder.SeedAsync(db, userManager);
 }
 
@@ -131,11 +131,12 @@ authGroup.MapPost("/register", async (
     TokenService tokenService,
     CancellationToken ct) =>
 {
-    var email = request.Email.Trim().ToLowerInvariant();
-    if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(request.Password))
+    if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
     {
         return Results.BadRequest(new { message = "請輸入電子郵件與密碼。" });
     }
+
+    var email = request.Email.Trim().ToLowerInvariant();
 
     var existing = await userManager.FindByEmailAsync(email);
     if (existing is not null)
@@ -175,6 +176,11 @@ authGroup.MapPost("/login", async (
     TokenService tokenService,
     CancellationToken ct) =>
 {
+    if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
+    {
+        return Results.BadRequest(new { message = "請輸入電子郵件與密碼。" });
+    }
+
     var email = request.Email.Trim().ToLowerInvariant();
     var user = await userManager.FindByEmailAsync(email);
     if (user is null || !await userManager.CheckPasswordAsync(user, request.Password))

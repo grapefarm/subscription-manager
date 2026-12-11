@@ -100,14 +100,51 @@ export async function loginDemoAccount(): Promise<AuthResponse> {
   return (await res.json()) as AuthResponse;
 }
 
-export async function fetchSubscriptions(accessToken: string): Promise<SubscriptionItem[]> {
-  const res = await fetch(`${API_BASE}/api/subscriptions`, {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
+export async function refreshAuthToken(refreshToken: string): Promise<AuthResponse> {
+  const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refreshToken }),
   });
 
   if (!res.ok) {
+    throw new Error('登入已過期，請重新登入。');
+  }
+
+  return (await res.json()) as AuthResponse;
+}
+
+export async function fetchSubscriptions(
+  auth: AuthResponse,
+  onAuthChanged: (next: AuthResponse | null) => void
+): Promise<SubscriptionItem[]> {
+  const requestWithToken = (token: string) =>
+    fetch(`${API_BASE}/api/subscriptions`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+
+  let res = await requestWithToken(auth.accessToken);
+
+  if (res.status === 401) {
+    try {
+      const refreshed = await refreshAuthToken(auth.refreshToken);
+      saveStoredAuth(refreshed);
+      onAuthChanged(refreshed);
+      res = await requestWithToken(refreshed.accessToken);
+    } catch {
+      saveStoredAuth(null);
+      onAuthChanged(null);
+      throw new Error('登入已過期，請重新登入。');
+    }
+  }
+
+  if (!res.ok) {
+    if (res.status === 401) {
+      saveStoredAuth(null);
+      onAuthChanged(null);
+    }
     throw new Error('無法載入訂閱清單，請重新登入。');
   }
 

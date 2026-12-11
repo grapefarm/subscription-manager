@@ -30,8 +30,16 @@ export default function App() {
   const [loadingSubs, setLoadingSubs] = useState(false);
   const [subsError, setSubsError] = useState<string | null>(null);
 
+  const authSessionKey = auth ? `${auth.user.id}:${auth.user.email}` : null;
+
   useEffect(() => {
-    if (!auth) {
+    if (!authSessionKey) {
+      setSubscriptions([]);
+      return;
+    }
+
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth) {
       setSubscriptions([]);
       return;
     }
@@ -40,7 +48,11 @@ export default function App() {
     setLoadingSubs(true);
     setSubsError(null);
 
-    fetchSubscriptions(auth.accessToken)
+    fetchSubscriptions(currentAuth, (nextAuth) => {
+      if (!cancelled) {
+        setAuth(nextAuth);
+      }
+    })
       .then((items) => {
         if (!cancelled) {
           setSubscriptions(items);
@@ -60,7 +72,9 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [auth]);
+    // authSessionKey intentionally scopes fetches to login/logout transitions; token refresh updates state without re-fetching.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authSessionKey]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -275,7 +289,7 @@ export default function App() {
                         {sub.currency} {sub.amount.toLocaleString('en-US')}
                       </span>
                       <ChevronRight
-                        size={16}
+                        size={20}
                         strokeWidth={1.8}
                         className="text-ink-tertiary"
                         aria-hidden="true"
