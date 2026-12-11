@@ -243,6 +243,21 @@ export default function App() {
     }
   }
 
+  async function handleOpenEditById(id: string) {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth) return;
+
+    try {
+      const detail = await fetchSubscriptionDetail(id, currentAuth, setAuth);
+      setEditingItem(detail);
+      setQuickDraft(null);
+      setFormError(null);
+      setFormOpen(true);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : '無法讀取詳細資料');
+    }
+  }
+
   async function handleSaveSubscription(input: SaveSubscriptionInput) {
     const currentAuth = loadStoredAuth() ?? auth;
     if (!currentAuth) return;
@@ -687,11 +702,9 @@ export default function App() {
             type="button"
             role="menuitem"
             onClick={() => {
-              setEditingItem(contextMenu.item);
-              setQuickDraft(null);
-              setFormError(null);
-              setFormOpen(true);
+              const id = contextMenu.item.id;
               setContextMenu(null);
+              void handleOpenEditById(id);
             }}
             className="w-full h-10 px-4 text-left text-body-sm text-ink hover:bg-surface-hover cursor-pointer"
           >

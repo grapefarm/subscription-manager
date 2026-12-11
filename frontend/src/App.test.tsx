@@ -183,6 +183,34 @@ const server = setupServer(
     dbItems = [...dbItems, created];
     return HttpResponse.json(created, { status: 201 });
   }),
+  http.put(`${API_BASE}/api/subscriptions/:id`, async ({ params, request }) => {
+    const id = String(params.id);
+    const body = (await request.json()) as {
+      name: string;
+      amount: number;
+      cycle: 'monthly' | 'quarterly' | 'yearly';
+      billingDay: number;
+      billingMonth: number | null;
+      category: string;
+      notes?: string | null;
+    };
+    notesMap[id] = body.notes ?? null;
+    dbItems = dbItems.map((s) =>
+      s.id === id
+        ? {
+            ...s,
+            name: body.name,
+            amount: body.amount,
+            cycle: body.cycle,
+            billingDay: body.billingDay,
+            billingMonth: body.billingMonth,
+            category: body.category,
+          }
+        : s
+    );
+    const updated = dbItems.find((s) => s.id === id);
+    return HttpResponse.json(updated);
+  }),
   http.post(`${API_BASE}/api/subscriptions/:id/cancel`, ({ params }) => {
     dbItems = dbItems.map((s) =>
       s.id === params.id ? { ...s, status: 'cancelled' } : s
@@ -303,6 +331,43 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
       expect(screen.getByText('NT$1,023')).toBeInTheDocument();
     });
     expect(screen.getByRole('tab', { name: '已取消 (1)' })).toBeInTheDocument();
+  });
+
+  it('preserves existing notes when editing from feed context menu', async () => {
+    notesMap['1'] = '原來的備註內容';
+    let capturedPutNotes: string | null | undefined;
+
+    server.use(
+      http.put(`${API_BASE}/api/subscriptions/1`, async ({ request }) => {
+        const body = (await request.json()) as { notes?: string | null };
+        capturedPutNotes = body.notes;
+        notesMap['1'] = body.notes ?? null;
+        return HttpResponse.json(dbItems[0]);
+      })
+    );
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+
+    const netflixRow = screen.getByText('Netflix').closest('li');
+    expect(netflixRow).not.toBeNull();
+    fireEvent.contextMenu(netflixRow!);
+
+    fireEvent.click(screen.getByRole('menuitem', { name: '編輯' }));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('原來的備註內容')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '儲存' }));
+
+    await waitFor(() => {
+      expect(capturedPutNotes).toBe('原來的備註內容');
+    });
   });
 
   it('refreshes token and retries subscriptions fetch when receiving 401', async () => {

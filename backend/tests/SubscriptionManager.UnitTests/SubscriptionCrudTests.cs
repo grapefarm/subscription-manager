@@ -187,6 +187,11 @@ public class SubscriptionCrudTests(TestWebApplicationFactory factory)
         var detail = await client.GetFromJsonAsync<SubscriptionDetailDto>($"/api/subscriptions/{created.Id}");
         Assert.NotNull(detail);
         Assert.Equal("家庭方案分帳", detail.Notes);
+
+        var oversizedUpdateNotes = await client.PutAsJsonAsync(
+            $"/api/subscriptions/{created.Id}",
+            new UpdateSubscriptionRequest("Netflix", 390m, "TWD", "monthly", 15, null, "影音", 3, new string('C', 201)));
+        Assert.Equal(HttpStatusCode.BadRequest, oversizedUpdateNotes.StatusCode);
     }
 
     [Fact]
