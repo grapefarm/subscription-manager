@@ -31,6 +31,12 @@
   --color-success: #1A6B4A;
   --color-success-bg: #EAF4EE;
 
+  --color-brand-netflix: #111111;
+  --color-brand-spotify: #1DB954;
+  --color-brand-youtube: #CC0000;
+  --color-brand-icloud: #3693F3;
+  --color-brand-chatgpt: #10A37F;
+
   --font-serif: "Noto Serif TC", "Songti TC", serif;
   --font-sans: "Noto Sans TC", system-ui, -apple-system, sans-serif;
   --text-display: 40px;
