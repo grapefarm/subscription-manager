@@ -5,13 +5,15 @@ import {
   SUBSCRIPTION_CATEGORIES,
   type PresetService,
 } from '../data/presetServices';
-import type { SubscriptionItem } from '../api/auth';
+import type { SubscriptionDetail, SubscriptionItem } from '../api/auth';
 import type { SaveSubscriptionInput } from '../api/subscriptions';
-import { formatCurrencyTwd, type SubscriptionCycle } from '../utils/subscriptionMath';
+import { formatCurrencyTwd, type SubscriptionCycle } from '../utils/format';
+import type { QuickAddDraft } from '../utils/quickAddParser';
 import { BrandBadge } from './BrandBadge';
 
 interface SubscriptionFormModalProps {
-  initialItem?: SubscriptionItem | null;
+  initialItem?: SubscriptionItem | SubscriptionDetail | null;
+  draft?: QuickAddDraft | null;
   submitting: boolean;
   error: string | null;
   onClose: () => void;
@@ -20,25 +22,37 @@ interface SubscriptionFormModalProps {
 
 export function SubscriptionFormModal({
   initialItem,
+  draft,
   submitting,
   error,
   onClose,
   onSubmit,
 }: SubscriptionFormModalProps) {
   const isEditing = Boolean(initialItem);
-  const [step, setStep] = useState<'search' | 'form'>(isEditing ? 'form' : 'search');
+  const hasDraft = Boolean(draft);
+  const [step, setStep] = useState<'search' | 'form'>(isEditing || hasDraft ? 'form' : 'search');
   const [query, setQuery] = useState('');
   const [fromPreset, setFromPreset] = useState(false);
 
-  const [name, setName] = useState(initialItem?.name ?? '');
-  const [amount, setAmount] = useState(initialItem ? String(initialItem.amount) : '');
-  const [cycle, setCycle] = useState<SubscriptionCycle>(initialItem?.cycle ?? 'monthly');
-  const [billingDay, setBillingDay] = useState(String(initialItem?.billingDay ?? 15));
+  const initialNotes =
+    initialItem && 'notes' in initialItem ? (initialItem.notes ?? '') : '';
+
+  const [name, setName] = useState(initialItem?.name ?? draft?.name ?? '');
+  const [amount, setAmount] = useState(
+    initialItem ? String(initialItem.amount) : (draft?.amount ?? '')
+  );
+  const [cycle, setCycle] = useState<SubscriptionCycle>(
+    initialItem?.cycle ?? draft?.cycle ?? 'monthly'
+  );
+  const [billingDay, setBillingDay] = useState(
+    String(initialItem?.billingDay ?? draft?.billingDay ?? 15)
+  );
   const [billingMonth, setBillingMonth] = useState(String(initialItem?.billingMonth ?? 1));
-  const [category, setCategory] = useState(initialItem?.category ?? '影音');
+  const [category, setCategory] = useState(initialItem?.category ?? draft?.category ?? '影音');
   const [remindBeforeDays, setRemindBeforeDays] = useState(
     String(initialItem?.remindBeforeDays ?? 3)
   );
+  const [notes, setNotes] = useState(initialNotes);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const filteredPresets = PRESET_SERVICES.filter((service) =>
@@ -68,6 +82,7 @@ export function SubscriptionFormModal({
     const parsedDay = Number(billingDay);
     const parsedMonth = cycle === 'yearly' ? Number(billingMonth) : null;
     const parsedRemind = Number(remindBeforeDays);
+    const trimmedNotes = notes.trim();
 
     if (!name.trim()) {
       setValidationError('請輸入服務名稱。');
@@ -89,6 +104,11 @@ export function SubscriptionFormModal({
       return;
     }
 
+    if (trimmedNotes.length > 200) {
+      setValidationError('備註最多 200 字。');
+      return;
+    }
+
     await onSubmit({
       name: name.trim(),
       amount: parsedAmount,
@@ -98,6 +118,7 @@ export function SubscriptionFormModal({
       billingMonth: parsedMonth,
       category,
       remindBeforeDays: Number.isFinite(parsedRemind) ? parsedRemind : 3,
+      notes: trimmedNotes ? trimmedNotes : null,
     });
   }
 
@@ -185,6 +206,14 @@ export function SubscriptionFormModal({
             {fromPreset && (
               <p className="text-caption text-ink-secondary bg-surface-subtle px-3 py-2 rounded-md">
                 已帶入常見方案金額，可依實際帳單自行修改。
+              </p>
+            )}
+
+            {hasDraft && !isEditing && (
+              <p className="text-caption text-ink-secondary bg-surface-subtle px-3 py-2 rounded-md">
+                {draft?.matched
+                  ? '已從快速輸入帶入草稿，請確認週期與提醒設定後儲存。'
+                  : '已帶入輸入文字，請補齊金額與扣款資訊。'}
               </p>
             )}
 
@@ -324,6 +353,21 @@ export function SubscriptionFormModal({
                 value={remindBeforeDays}
                 onChange={(e) => setRemindBeforeDays(e.target.value)}
                 className="w-full h-11 px-3 bg-surface border border-border rounded-md text-body text-ink tabular-nums focus:outline-none focus:border-border-strong focus:ring-2 focus:ring-primary"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="sub-notes" className="block text-label text-ink mb-2">
+                備註（選填，最多 200 字）
+              </label>
+              <textarea
+                id="sub-notes"
+                rows={2}
+                maxLength={200}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="例如：家庭方案分帳、刷哪張卡"
+                className="w-full p-3 bg-surface border border-border rounded-md text-body text-ink placeholder:text-ink-tertiary focus:outline-none focus:border-border-strong focus:ring-2 focus:ring-primary"
               />
             </div>
 

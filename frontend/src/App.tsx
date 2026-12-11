@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ChevronRight, Plus, Wallet } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react';
+import { ChevronRight, Plus, Search, Wallet } from 'lucide-react';
 import {
   fetchSubscriptions,
   loadStoredAuth,
@@ -10,26 +10,34 @@ import {
   type AuthResponse,
   type SubscriptionDetail,
   type SubscriptionItem,
+  type SubscriptionSummary,
 } from './api/auth';
 import {
   cancelSubscription,
   checkInSubscription,
   createSubscription,
   fetchSubscriptionDetail,
+  fetchSubscriptionSummary,
   reactivateSubscription,
   updateSubscription,
   type SaveSubscriptionInput,
 } from './api/subscriptions';
+import { BottomQuickAddBar } from './components/BottomQuickAddBar';
 import { BrandBadge } from './components/BrandBadge';
+import { SearchCommandModal } from './components/SearchCommandModal';
 import { SubscriptionDetailModal } from './components/SubscriptionDetailModal';
 import { SubscriptionFormModal } from './components/SubscriptionFormModal';
-import { calculateMonthlyTotal, formatCurrencyTwd } from './utils/subscriptionMath';
+import { SUBSCRIPTION_CATEGORIES } from './data/presetServices';
+import { formatCurrencyTwd } from './utils/format';
+import { parseQuickAddText, type QuickAddDraft } from './utils/quickAddParser';
 
 const CYCLE_LABEL: Record<SubscriptionItem['cycle'], string> = {
   monthly: '每月',
   quarterly: '每季',
   yearly: '每年',
 };
+
+const CATEGORY_CHIPS = ['全部', ...SUBSCRIPTION_CATEGORIES] as const;
 
 export default function App() {
   const [auth, setAuth] = useState<AuthResponse | null>(() => loadStoredAuth());
@@ -40,31 +48,47 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [subscriptions, setSubscriptions] = useState<SubscriptionItem[]>([]);
+  const [summary, setSummary] = useState<SubscriptionSummary>({
+    monthlyTotal: 0,
+    activeCount: 0,
+    nextBilling: null,
+  });
   const [loadingSubs, setLoadingSubs] = useState(false);
   const [subsError, setSubsError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'active' | 'cancelled'>('active');
+  const [selectedCategory, setSelectedCategory] = useState<string>('全部');
 
   const [formOpen, setFormOpen] = useState(false);
-  const [editingItem, setEditingItem] = useState<SubscriptionItem | null>(null);
+  const [editingItem, setEditingItem] = useState<SubscriptionItem | SubscriptionDetail | null>(null);
+  const [quickDraft, setQuickDraft] = useState<QuickAddDraft | null>(null);
   const [formSubmitting, setFormSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const [searchOpen, setSearchOpen] = useState(false);
   const [selectedDetail, setSelectedDetail] = useState<SubscriptionDetail | null>(null);
   const [detailSubmitting, setDetailSubmitting] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    item: SubscriptionItem;
+    x: number;
+    y: number;
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const authSessionKey = auth ? `${auth.user.id}:${auth.user.email}` : null;
 
-  const reloadSubscriptions = useCallback(async (currentAuth: AuthResponse) => {
-    const items = await fetchSubscriptions(currentAuth, (nextAuth) => {
-      setAuth(nextAuth);
-    });
+  const reloadDashboard = useCallback(async (currentAuth: AuthResponse) => {
+    const [items, nextSummary] = await Promise.all([
+      fetchSubscriptions(currentAuth, setAuth),
+      fetchSubscriptionSummary(loadStoredAuth() ?? currentAuth, setAuth),
+    ]);
     setSubscriptions(items);
+    setSummary(nextSummary);
   }, []);
 
   useEffect(() => {
     if (!authSessionKey) {
       setSubscriptions([]);
+      setSummary({ monthlyTotal: 0, activeCount: 0, nextBilling: null });
       return;
     }
 
@@ -78,14 +102,18 @@ export default function App() {
     setLoadingSubs(true);
     setSubsError(null);
 
-    fetchSubscriptions(currentAuth, (nextAuth) => {
-      if (!cancelled) {
-        setAuth(nextAuth);
-      }
-    })
-      .then((items) => {
+    Promise.all([
+      fetchSubscriptions(currentAuth, (nextAuth) => {
+        if (!cancelled) setAuth(nextAuth);
+      }),
+      fetchSubscriptionSummary(currentAuth, (nextAuth) => {
+        if (!cancelled) setAuth(nextAuth);
+      }),
+    ])
+      .then(([items, nextSummary]) => {
         if (!cancelled) {
           setSubscriptions(items);
+          setSummary(nextSummary);
         }
       })
       .catch((err: unknown) => {
@@ -105,6 +133,48 @@ export default function App() {
     // authSessionKey intentionally scopes fetches to login/logout transitions; token refresh updates state without re-fetching.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authSessionKey]);
+
+  useEffect(() => {
+    if (!auth) return;
+
+    function handleKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT';
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchOpen(true);
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        setSearchOpen(false);
+        setContextMenu(null);
+        setSelectedDetail(null);
+        setFormOpen(false);
+        return;
+      }
+
+      if (isTyping) return;
+
+      if (event.key === '/') {
+        event.preventDefault();
+        setSearchOpen(true);
+      } else if (event.key.toLowerCase() === 'n') {
+        event.preventDefault();
+        setEditingItem(null);
+        setQuickDraft(null);
+        setFormError(null);
+        setFormOpen(true);
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [auth]);
 
   function showToast(message: string) {
     setToast(message);
@@ -151,19 +221,22 @@ export default function App() {
     saveStoredAuth(null);
     setAuth(null);
     setSubscriptions([]);
+    setSummary({ monthlyTotal: 0, activeCount: 0, nextBilling: null });
     setSelectedDetail(null);
     setFormOpen(false);
+    setSearchOpen(false);
+    setContextMenu(null);
     setEmail('');
     setPassword('');
     setAuthError(null);
   }
 
-  async function handleOpenDetail(item: SubscriptionItem) {
+  async function handleOpenDetailById(id: string) {
     const currentAuth = loadStoredAuth() ?? auth;
     if (!currentAuth) return;
 
     try {
-      const detail = await fetchSubscriptionDetail(item.id, currentAuth, setAuth);
+      const detail = await fetchSubscriptionDetail(id, currentAuth, setAuth);
       setSelectedDetail(detail);
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : '無法讀取詳細資料');
@@ -185,9 +258,10 @@ export default function App() {
         await createSubscription(input, currentAuth, setAuth);
         showToast('已新增訂閱');
       }
-      await reloadSubscriptions(loadStoredAuth() ?? currentAuth);
+      await reloadDashboard(loadStoredAuth() ?? currentAuth);
       setFormOpen(false);
       setEditingItem(null);
+      setQuickDraft(null);
     } catch (err: unknown) {
       setFormError(err instanceof Error ? err.message : '儲存失敗');
     } finally {
@@ -195,29 +269,31 @@ export default function App() {
     }
   }
 
-  async function handleCheckIn() {
+  async function handleCheckInById(id: string) {
     const currentAuth = loadStoredAuth() ?? auth;
-    if (!currentAuth || !selectedDetail) return;
+    if (!currentAuth) return;
 
     setDetailSubmitting(true);
     try {
-      const updated = await checkInSubscription(selectedDetail.id, currentAuth, setAuth);
-      setSelectedDetail(updated);
-      await reloadSubscriptions(loadStoredAuth() ?? currentAuth);
+      const updated = await checkInSubscription(id, currentAuth, setAuth);
+      if (selectedDetail?.id === id) {
+        setSelectedDetail(updated);
+      }
+      await reloadDashboard(loadStoredAuth() ?? currentAuth);
       showToast('已記錄今天有使用');
     } finally {
       setDetailSubmitting(false);
     }
   }
 
-  async function handleConfirmCancel() {
+  async function handleCancelById(id: string) {
     const currentAuth = loadStoredAuth() ?? auth;
-    if (!currentAuth || !selectedDetail) return;
+    if (!currentAuth) return;
 
     setDetailSubmitting(true);
     try {
-      await cancelSubscription(selectedDetail.id, currentAuth, setAuth);
-      await reloadSubscriptions(loadStoredAuth() ?? currentAuth);
+      await cancelSubscription(id, currentAuth, setAuth);
+      await reloadDashboard(loadStoredAuth() ?? currentAuth);
       setSelectedDetail(null);
       showToast('已將訂閱移至已取消');
     } finally {
@@ -232,7 +308,7 @@ export default function App() {
     setDetailSubmitting(true);
     try {
       await reactivateSubscription(selectedDetail.id, currentAuth, setAuth);
-      await reloadSubscriptions(loadStoredAuth() ?? currentAuth);
+      await reloadDashboard(loadStoredAuth() ?? currentAuth);
       setSelectedDetail(null);
       setActiveTab('active');
       showToast('已重新啟用訂閱');
@@ -241,28 +317,67 @@ export default function App() {
     }
   }
 
+  function handleQuickAdd(text: string) {
+    const draft = parseQuickAddText(text);
+    setEditingItem(null);
+    setQuickDraft(draft);
+    setFormError(null);
+    setFormOpen(true);
+  }
+
+  function handleRowContextMenu(event: MouseEvent, item: SubscriptionItem) {
+    event.preventDefault();
+    setContextMenu({
+      item,
+      x: event.clientX,
+      y: event.clientY,
+    });
+  }
+
   const activeItems = subscriptions.filter((s) => s.status === 'active');
   const cancelledItems = subscriptions.filter((s) => s.status === 'cancelled');
-  const displayedItems = activeTab === 'active' ? activeItems : cancelledItems;
-  const monthlyTotal = calculateMonthlyTotal(subscriptions);
-  const nextBillingItem = activeItems[0] ?? null;
+  const tabItems = activeTab === 'active' ? activeItems : cancelledItems;
+  const displayedItems =
+    selectedCategory === '全部'
+      ? tabItems
+      : tabItems.filter((item) => item.category === selectedCategory);
+
+  const nextBilling = summary.nextBilling;
+  const headline =
+    summary.activeCount === 0
+      ? '這個月你還沒有任何訂閱紀錄。'
+      : nextBilling && nextBilling.daysUntilBilling <= 3
+        ? `留意一下，${nextBilling.name} 即將扣款。`
+        : '早安，今天沒有要扣款的訂閱。';
 
   return (
-    <div className="min-h-screen bg-bg text-ink">
-      <div className="max-w-[640px] mx-auto px-4 py-6 pb-12">
-        <header className="flex items-center justify-between pb-6 border-b border-border-subtle">
+    <div
+      className="min-h-screen bg-bg text-ink"
+      onClick={() => {
+        if (contextMenu) setContextMenu(null);
+      }}
+    >
+      <div className="max-w-[640px] mx-auto px-4 py-4 pb-24">
+        <header className="flex items-center justify-between pb-3 border-b border-border-subtle">
           <div className="flex items-center gap-2 text-ink">
             <Wallet size={20} strokeWidth={1.8} aria-hidden="true" />
             <span className="font-serif text-h2 text-ink">訂閱管家</span>
           </div>
 
           {auth && (
-            <div className="flex items-center gap-3">
-              <span className="text-caption text-ink-secondary">{auth.user.email}</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                aria-label="搜尋訂閱"
+                className="inline-flex items-center justify-center w-11 h-11 rounded-full hover:bg-surface-hover text-ink-secondary cursor-pointer"
+              >
+                <Search size={20} strokeWidth={1.8} aria-hidden="true" />
+              </button>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="text-label text-primary hover:underline cursor-pointer"
+                className="h-11 px-3 text-label text-primary hover:underline cursor-pointer"
               >
                 登出
               </button>
@@ -375,25 +490,62 @@ export default function App() {
             </section>
           </main>
         ) : (
-          <main className="py-6">
-            <section className="space-y-2">
-              <p className="text-label text-ink-secondary">本月總花費（月均估算）</p>
-              <p className="text-amount-xl text-ink tabular-nums">
-                {formatCurrencyTwd(monthlyTotal)}
-              </p>
-              <p className="text-body-sm text-ink-secondary">
-                共 {activeItems.length} 筆使用中訂閱
-                {nextBillingItem
-                  ? ` · 下一筆 ${nextBillingItem.name}（${
-                      nextBillingItem.daysUntilBilling === 0
-                        ? '今天'
-                        : `${nextBillingItem.daysUntilBilling} 天後`
-                    }）`
-                  : ''}
-              </p>
+          <main className="pt-4">
+            <section className="space-y-3">
+              <h1 className="font-serif text-h2 text-ink">{headline}</h1>
+
+              <div>
+                <p className="text-amount-xl text-ink tabular-nums">
+                  {formatCurrencyTwd(summary.monthlyTotal)}
+                </p>
+                <p className="mt-1 text-body-sm text-ink-secondary">
+                  本月總額（月均） · 共 {summary.activeCount} 筆使用中訂閱
+                </p>
+              </div>
+
+              {nextBilling && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenDetailById(nextBilling.id)}
+                  className="w-full flex items-center justify-between p-4 rounded-xl bg-inverse hover:bg-inverse-hover text-ink-inverse text-left transition-colors duration-150 cursor-pointer"
+                >
+                  <div>
+                    <p className="text-caption text-ink-inverse-secondary">下一筆扣款</p>
+                    <p className="text-h3 text-ink-inverse">
+                      {nextBilling.name} ·{' '}
+                      {nextBilling.daysUntilBilling === 0
+                        ? '今天扣款'
+                        : `${nextBilling.daysUntilBilling} 天後`}
+                    </p>
+                  </div>
+                  <span className="text-amount-lg text-ink-inverse tabular-nums">
+                    {formatCurrencyTwd(nextBilling.amount, nextBilling.currency)}
+                  </span>
+                </button>
+              )}
             </section>
 
-            <div className="mt-6 flex items-center justify-between border-b border-border-subtle">
+            <div className="mt-5 flex items-center gap-2 overflow-x-auto pb-1">
+              {CATEGORY_CHIPS.map((cat) => {
+                const selected = selectedCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`h-9 px-4 rounded-full text-label whitespace-nowrap cursor-pointer transition-colors duration-150 ${
+                      selected
+                        ? 'bg-primary text-primary-foreground'
+                        : 'bg-surface-subtle text-ink hover:bg-surface-hover'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 flex items-center justify-between border-b border-border-subtle">
               <div role="tablist" className="flex gap-6">
                 <button
                   type="button"
@@ -427,10 +579,11 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setEditingItem(null);
+                  setQuickDraft(null);
                   setFormError(null);
                   setFormOpen(true);
                 }}
-                className="inline-flex items-center gap-1 h-11 px-4 mb-2 rounded-full bg-inverse hover:bg-inverse-hover text-ink-inverse text-label cursor-pointer"
+                className="inline-flex items-center gap-1 h-11 px-4 mb-2 rounded-full bg-surface border border-border hover:bg-surface-hover text-ink text-label cursor-pointer"
               >
                 <Plus size={20} strokeWidth={1.8} aria-hidden="true" />
                 <span>新增訂閱</span>
@@ -453,7 +606,7 @@ export default function App() {
               <div className="py-10 text-center">
                 <p className="text-body-lg text-ink-secondary">
                   {activeTab === 'active'
-                    ? '這個月你還沒有任何使用中的訂閱紀錄。'
+                    ? '目前沒有符合條件的訂閱紀錄。'
                     : '目前沒有已取消的訂閱。'}
                 </p>
               </div>
@@ -461,13 +614,15 @@ export default function App() {
               <ul className="divide-y divide-border-subtle">
                 {displayedItems.map((sub) => {
                   const isDueSoon =
-                    sub.status === 'active' && sub.daysUntilBilling >= 0 && sub.daysUntilBilling <= 3;
+                    sub.status === 'active' &&
+                    sub.daysUntilBilling >= 0 &&
+                    sub.daysUntilBilling <= 3;
 
                   return (
-                    <li key={sub.id}>
+                    <li key={sub.id} onContextMenu={(e) => handleRowContextMenu(e, sub)}>
                       <button
                         type="button"
-                        onClick={() => handleOpenDetail(sub)}
+                        onClick={() => handleOpenDetailById(sub.id)}
                         className="w-full min-h-16 flex items-center justify-between py-3 hover:bg-surface-hover transition-colors duration-150 text-left cursor-pointer"
                       >
                         <div className="flex items-center gap-3 min-w-0">
@@ -520,14 +675,79 @@ export default function App() {
         )}
       </div>
 
+      {auth && <BottomQuickAddBar onQuickAdd={handleQuickAdd} />}
+
+      {contextMenu && (
+        <div
+          role="menu"
+          style={{ top: contextMenu.y, left: contextMenu.x }}
+          className="fixed z-50 w-44 bg-surface border border-border rounded-lg shadow-pop py-1"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setEditingItem(contextMenu.item);
+              setQuickDraft(null);
+              setFormError(null);
+              setFormOpen(true);
+              setContextMenu(null);
+            }}
+            className="w-full h-10 px-4 text-left text-body-sm text-ink hover:bg-surface-hover cursor-pointer"
+          >
+            編輯
+          </button>
+          {contextMenu.item.status === 'active' && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const id = contextMenu.item.id;
+                  setContextMenu(null);
+                  void handleCheckInById(id);
+                }}
+                className="w-full h-10 px-4 text-left text-body-sm text-ink hover:bg-surface-hover cursor-pointer"
+              >
+                今天有使用
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const id = contextMenu.item.id;
+                  setContextMenu(null);
+                  void handleCancelById(id);
+                }}
+                className="w-full h-10 px-4 text-left text-body-sm text-danger hover:bg-surface-hover cursor-pointer"
+              >
+                取消訂閱
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {searchOpen && (
+        <SearchCommandModal
+          subscriptions={activeItems}
+          onClose={() => setSearchOpen(false)}
+          onSelect={(item) => {
+            void handleOpenDetailById(item.id);
+          }}
+        />
+      )}
+
       {formOpen && (
         <SubscriptionFormModal
           initialItem={editingItem}
+          draft={quickDraft}
           submitting={formSubmitting}
           error={formError}
           onClose={() => {
             setFormOpen(false);
             setEditingItem(null);
+            setQuickDraft(null);
           }}
           onSubmit={handleSaveSubscription}
         />
@@ -540,12 +760,13 @@ export default function App() {
           onClose={() => setSelectedDetail(null)}
           onEdit={() => {
             setEditingItem(selectedDetail);
+            setQuickDraft(null);
             setSelectedDetail(null);
             setFormError(null);
             setFormOpen(true);
           }}
-          onCheckIn={handleCheckIn}
-          onConfirmCancel={handleConfirmCancel}
+          onCheckIn={() => handleCheckInById(selectedDetail.id)}
+          onConfirmCancel={() => handleCancelById(selectedDetail.id)}
           onReactivate={handleReactivate}
         />
       )}
@@ -553,7 +774,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-ink text-ink-inverse text-body-sm shadow-pop"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-ink text-ink-inverse text-body-sm shadow-pop"
         >
           {toast}
         </div>
