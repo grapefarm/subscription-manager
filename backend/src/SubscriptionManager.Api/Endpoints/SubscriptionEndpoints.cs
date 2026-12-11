@@ -1,0 +1,477 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using SubscriptionManager.Api.Contracts;
+using SubscriptionManager.Core.Entities;
+using SubscriptionManager.Core.Services;
+using SubscriptionManager.Infrastructure.Identity;
+using SubscriptionManager.Infrastructure.Persistence;
+
+namespace SubscriptionManager.Api.Endpoints;
+
+public static class SubscriptionEndpoints
+{
+    private static readonly HashSet<string> AllowedCategories =
+        ["影音", "音樂", "雲端", "工具", "遊戲", "其他"];
+
+    public static void MapSubscriptionEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup("/api/subscriptions").RequireAuthorization();
+
+        group.MapGet("/", async (
+            string? status,
+            ClaimsPrincipal principal,
+            ApplicationDbContext db,
+            UserManager<ApplicationUser> userManager,
+            CancellationToken ct) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, userId, ct);
+
+            var today = DemoDataSeeder.GetTaipeiToday();
+            var query = db.Subscriptions.Where(s => s.UserId == userId && !s.IsDeleted);
+
+            if (!string.IsNullOrWhiteSpace(status) &&
+                Enum.TryParse<SubscriptionStatus>(status, ignoreCase: true, out var parsedStatus))
+            {
+                query = query.Where(s => s.Status == parsedStatus);
+            }
+
+            var entities = await query.ToListAsync(ct);
+            var dtos = entities
+                .Select(s => ToDto(s, today))
+                .OrderBy(d => d.NextBillingDate)
+                .ThenBy(d => d.Name)
+                .ToList();
+
+            return Results.Ok(dtos);
+        });
+
+        group.MapGet("/summary", async (
+            ClaimsPrincipal principal,
+            ApplicationDbContext db,
+            UserManager<ApplicationUser> userManager,
+            CancellationToken ct) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, userId, ct);
+
+            var today = DemoDataSeeder.GetTaipeiToday();
+            var active = await db.Subscriptions
+                .Where(s => s.UserId == userId && !s.IsDeleted && s.Status == SubscriptionStatus.Active)
+                .ToListAsync(ct);
+
+            var monthlyTotal = SubscriptionCalculator.CalculateMonthlyTotal(active);
+            var next = active
+                .Select(s => new
+                {
+                    Sub = s,
+                    NextDate = SubscriptionCalculator.CalculateNextBillingDate(
+                        s.Cycle, s.BillingDay, s.BillingMonth, s.StartDate, today)
+                })
+                .OrderBy(x => x.NextDate)
+                .ThenBy(x => x.Sub.Name)
+                .FirstOrDefault();
+
+            var nextDto = next is null
+                ? null
+                : new NextBillingDto(
+                    next.Sub.Id,
+                    next.Sub.Name,
+                    next.Sub.Amount,
+                    next.Sub.Currency,
+                    next.NextDate,
+                    next.NextDate.DayNumber - today.DayNumber);
+
+            return Results.Ok(new SubscriptionSummaryDto(monthlyTotal, active.Count, nextDto));
+        });
+
+        group.MapGet("/{id:guid}", async (
+            Guid id,
+            ClaimsPrincipal principal,
+            ApplicationDbContext db,
+            UserManager<ApplicationUser> userManager,
+            CancellationToken ct) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, userId, ct);
+
+            var sub = await db.Subscriptions
+                .FirstOrDefaultAsync(s => s.Id == id && s.UserId == userId && !s.IsDeleted, ct);
+            if (sub is null)
+            {
+                return Results.NotFound();
+            }
+
+            return Results.Ok(ToDetailDto(sub, DemoDataSeeder.GetTaipeiToday()));
+        });
+
+        group.MapPost("/", async (
+            CreateSubscriptionRequest request,
+            ClaimsPrincipal principal,
+            ApplicationDbContext db,
+            UserManager<ApplicationUser> userManager,
+            CancellationToken ct) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, userId, ct);
+
+            var validationError = ValidateRequest(
+                request.Name,
+                request.Amount,
+                request.Currency,
+                request.Cycle,
+                request.BillingDay,
+                request.BillingMonth,
+                request.Category,
+                out var cycle,
+                out var normalizedCurrency);
+
+            if (validationError is not null)
+            {
+                return Results.BadRequest(new { message = validationError });
+            }
+
+            var today = SubscriptionCalculator.GetTaipeiToday();
+            var now = DateTimeOffset.UtcNow;
+
+            var entity = new Subscription
+            {
+                UserId = userId,
+                Name = request.Name.Trim(),
+                Amount = decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero),
+                Currency = normalizedCurrency,
+                Cycle = cycle,
+                BillingDay = request.BillingDay,
+                BillingMonth = cycle == SubscriptionCycle.Yearly ? request.BillingMonth : null,
+                Category = request.Category.Trim(),
+                Status = SubscriptionStatus.Active,
+                RemindBeforeDays = Math.Clamp(request.RemindBeforeDays ?? 3, 0, 30),
+                StartDate = request.StartDate ?? today,
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+
+            db.Subscriptions.Add(entity);
+            await db.SaveChangesAsync(ct);
+
+            return Results.Created($"/api/subscriptions/{entity.Id}", ToDto(entity, today));
+        });
+
+        group.MapPut("/{id:guid}", async (
+            Guid id,
+            UpdateSubscriptionRequest request,
+            ClaimsPrincipal principal,
+            ApplicationDbContext db,
+            UserManager<ApplicationUser> userManager,
+            CancellationToken ct) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, userId, ct);
+
+            var sub = await db.Subscriptions
+                .FirstOrDefaultAsync(s => s.Id == id && s.UserId == userId && !s.IsDeleted, ct);
+            if (sub is null)
+            {
+                return Results.NotFound();
+            }
+
+            var validationError = ValidateRequest(
+                request.Name,
+                request.Amount,
+                request.Currency,
+                request.Cycle,
+                request.BillingDay,
+                request.BillingMonth,
+                request.Category,
+                out var cycle,
+                out var normalizedCurrency);
+
+            if (validationError is not null)
+            {
+                return Results.BadRequest(new { message = validationError });
+            }
+
+            sub.Name = request.Name.Trim();
+            sub.Amount = decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero);
+            sub.Currency = normalizedCurrency;
+            sub.Cycle = cycle;
+            sub.BillingDay = request.BillingDay;
+            sub.BillingMonth = cycle == SubscriptionCycle.Yearly ? request.BillingMonth : null;
+            sub.Category = request.Category.Trim();
+            sub.RemindBeforeDays = Math.Clamp(request.RemindBeforeDays ?? sub.RemindBeforeDays, 0, 30);
+            sub.UpdatedAt = DateTimeOffset.UtcNow;
+
+            await db.SaveChangesAsync(ct);
+
+            return Results.Ok(ToDto(sub, DemoDataSeeder.GetTaipeiToday()));
+        });
+
+        group.MapPost("/{id:guid}/cancel", async (
+            Guid id,
+            ClaimsPrincipal principal,
+            ApplicationDbContext db,
+            UserManager<ApplicationUser> userManager,
+            CancellationToken ct) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, userId, ct);
+
+            var sub = await db.Subscriptions
+                .FirstOrDefaultAsync(s => s.Id == id && s.UserId == userId && !s.IsDeleted, ct);
+            if (sub is null)
+            {
+                return Results.NotFound();
+            }
+
+            sub.Status = SubscriptionStatus.Cancelled;
+            sub.UpdatedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+
+            return Results.Ok(ToDto(sub, DemoDataSeeder.GetTaipeiToday()));
+        });
+
+        group.MapPost("/{id:guid}/reactivate", async (
+            Guid id,
+            ClaimsPrincipal principal,
+            ApplicationDbContext db,
+            UserManager<ApplicationUser> userManager,
+            CancellationToken ct) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, userId, ct);
+
+            var sub = await db.Subscriptions
+                .FirstOrDefaultAsync(s => s.Id == id && s.UserId == userId && !s.IsDeleted, ct);
+            if (sub is null)
+            {
+                return Results.NotFound();
+            }
+
+            sub.Status = SubscriptionStatus.Active;
+            sub.UpdatedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+
+            return Results.Ok(ToDto(sub, DemoDataSeeder.GetTaipeiToday()));
+        });
+
+        group.MapPost("/{id:guid}/check-in", async (
+            Guid id,
+            ClaimsPrincipal principal,
+            ApplicationDbContext db,
+            UserManager<ApplicationUser> userManager,
+            CancellationToken ct) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, userId, ct);
+
+            var sub = await db.Subscriptions
+                .FirstOrDefaultAsync(s => s.Id == id && s.UserId == userId && !s.IsDeleted, ct);
+            if (sub is null)
+            {
+                return Results.NotFound();
+            }
+
+            var today = DemoDataSeeder.GetTaipeiToday();
+            sub.LastUsedDate = today;
+            sub.UpdatedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+
+            return Results.Ok(ToDetailDto(sub, today));
+        });
+
+        group.MapDelete("/{id:guid}", async (
+            Guid id,
+            ClaimsPrincipal principal,
+            ApplicationDbContext db,
+            UserManager<ApplicationUser> userManager,
+            CancellationToken ct) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, userId, ct);
+
+            var sub = await db.Subscriptions
+                .FirstOrDefaultAsync(s => s.Id == id && s.UserId == userId && !s.IsDeleted, ct);
+            if (sub is null)
+            {
+                return Results.NotFound();
+            }
+
+            sub.IsDeleted = true;
+            sub.UpdatedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+
+            return Results.NoContent();
+        });
+    }
+
+    private static bool TryGetUserId(ClaimsPrincipal principal, out Guid userId)
+    {
+        var idClaim = principal.FindFirstValue(ClaimTypes.NameIdentifier);
+        return Guid.TryParse(idClaim, out userId);
+    }
+
+    private static string? ValidateRequest(
+        string? name,
+        decimal amount,
+        string? currencyInput,
+        string? cycleInput,
+        int billingDay,
+        int? billingMonth,
+        string? category,
+        out SubscriptionCycle cycle,
+        out string normalizedCurrency)
+    {
+        cycle = SubscriptionCycle.Monthly;
+        normalizedCurrency = "TWD";
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return "請輸入服務名稱。";
+        }
+
+        if (name.Trim().Length > 120)
+        {
+            return "服務名稱最多 120 字。";
+        }
+
+        if (amount <= 0 || amount > 999_999_999.99m)
+        {
+            return "金額必須介於 0.01 到 999,999,999.99 之間。";
+        }
+
+        if (!string.IsNullOrWhiteSpace(currencyInput))
+        {
+            var trimmedCurrency = currencyInput.Trim().ToUpperInvariant();
+            if (trimmedCurrency.Length != 3 || !trimmedCurrency.All(char.IsAsciiLetter))
+            {
+                return "幣別必須為 3 碼英文字母（例如 TWD）。";
+            }
+            normalizedCurrency = trimmedCurrency;
+        }
+
+        var normalizedCycle = cycleInput?.Trim().ToLowerInvariant();
+        switch (normalizedCycle)
+        {
+            case "monthly":
+                cycle = SubscriptionCycle.Monthly;
+                break;
+            case "quarterly":
+                cycle = SubscriptionCycle.Quarterly;
+                break;
+            case "yearly":
+                cycle = SubscriptionCycle.Yearly;
+                break;
+            default:
+                return "扣款週期必須為 monthly、quarterly 或 yearly。";
+        }
+
+        if (billingDay is < 1 or > 31)
+        {
+            return "扣款日必須介於 1 到 31 之間。";
+        }
+
+        if (cycle == SubscriptionCycle.Yearly && billingMonth is not (>= 1 and <= 12))
+        {
+            return "年繳訂閱必須指定 1 到 12 的扣款月份。";
+        }
+
+        if (string.IsNullOrWhiteSpace(category) || !AllowedCategories.Contains(category.Trim()))
+        {
+            return "請選擇有效的分類。";
+        }
+
+        return null;
+    }
+
+    private static SubscriptionDto ToDto(Subscription s, DateOnly today)
+    {
+        var nextDate = SubscriptionCalculator.CalculateNextBillingDate(
+            s.Cycle, s.BillingDay, s.BillingMonth, s.StartDate, today);
+
+        return new SubscriptionDto(
+            s.Id,
+            s.Name,
+            s.Amount,
+            s.Currency,
+            s.Cycle.ToString().ToLowerInvariant(),
+            s.BillingDay,
+            s.BillingMonth,
+            s.Category,
+            s.Status.ToString().ToLowerInvariant(),
+            s.RemindBeforeDays,
+            s.StartDate,
+            s.LastUsedDate,
+            SubscriptionCalculator.ToMonthlyEquivalent(s.Amount, s.Cycle),
+            nextDate,
+            nextDate.DayNumber - today.DayNumber,
+            SubscriptionCalculator.ToYearlySavings(s.Amount, s.Cycle));
+    }
+
+    private static SubscriptionDetailDto ToDetailDto(Subscription s, DateOnly today)
+    {
+        var nextDate = SubscriptionCalculator.CalculateNextBillingDate(
+            s.Cycle, s.BillingDay, s.BillingMonth, s.StartDate, today);
+        var billingCount = SubscriptionCalculator.EstimateBillingCount(s.Cycle, s.StartDate, today);
+        var estimatedPaid = decimal.Round(s.Amount * billingCount, 2, MidpointRounding.AwayFromZero);
+        int? daysSinceLastUsed = s.LastUsedDate.HasValue
+            ? Math.Max(0, today.DayNumber - s.LastUsedDate.Value.DayNumber)
+            : null;
+
+        return new SubscriptionDetailDto(
+            s.Id,
+            s.Name,
+            s.Amount,
+            s.Currency,
+            s.Cycle.ToString().ToLowerInvariant(),
+            s.BillingDay,
+            s.BillingMonth,
+            s.Category,
+            s.Status.ToString().ToLowerInvariant(),
+            s.RemindBeforeDays,
+            s.StartDate,
+            s.LastUsedDate,
+            SubscriptionCalculator.ToMonthlyEquivalent(s.Amount, s.Cycle),
+            nextDate,
+            nextDate.DayNumber - today.DayNumber,
+            SubscriptionCalculator.ToYearlySavings(s.Amount, s.Cycle),
+            estimatedPaid,
+            daysSinceLastUsed);
+    }
+}

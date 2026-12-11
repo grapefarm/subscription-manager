@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using SubscriptionManager.Api.Contracts;
+using SubscriptionManager.Api.Endpoints;
 using SubscriptionManager.Api.Options;
 using SubscriptionManager.Api.Services;
 using SubscriptionManager.Core;
@@ -173,6 +174,7 @@ authGroup.MapPost("/register", async (
 authGroup.MapPost("/login", async (
     LoginRequest request,
     UserManager<ApplicationUser> userManager,
+    ApplicationDbContext db,
     TokenService tokenService,
     CancellationToken ct) =>
 {
@@ -189,6 +191,7 @@ authGroup.MapPost("/login", async (
     }
 
     var pair = await tokenService.IssueTokensAsync(user, ct);
+    await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, user.Id, ct);
     return Results.Ok(new AuthResponse(
         pair.AccessToken,
         pair.RefreshToken,
@@ -209,6 +212,7 @@ authGroup.MapPost("/demo", async (
         return Results.Problem("Demo user could not be initialized.");
     }
 
+    await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, demoUser.Id, ct);
     var pair = await tokenService.IssueTokensAsync(demoUser, ct);
     return Results.Ok(new AuthResponse(
         pair.AccessToken,
@@ -262,37 +266,7 @@ authGroup.MapGet("/me", (ClaimsPrincipal principal) =>
     return Results.Ok(new AuthUserDto(userId, emailClaim));
 }).RequireAuthorization();
 
-app.MapGet("/api/subscriptions", async (
-    ClaimsPrincipal principal,
-    ApplicationDbContext db,
-    CancellationToken ct) =>
-{
-    var idClaim = principal.FindFirstValue(ClaimTypes.NameIdentifier);
-    if (!Guid.TryParse(idClaim, out var userId))
-    {
-        return Results.Unauthorized();
-    }
-
-    var items = await db.Subscriptions
-        .Where(s => s.UserId == userId && !s.IsDeleted)
-        .OrderBy(s => s.BillingDay)
-        .Select(s => new SubscriptionDto(
-            s.Id,
-            s.Name,
-            s.Amount,
-            s.Currency,
-            s.Cycle.ToString().ToLowerInvariant(),
-            s.BillingDay,
-            s.BillingMonth,
-            s.Category,
-            s.Status.ToString().ToLowerInvariant(),
-            s.RemindBeforeDays,
-            s.StartDate,
-            s.LastUsedDate))
-        .ToListAsync(ct);
-
-    return Results.Ok(items);
-}).RequireAuthorization();
+app.MapSubscriptionEndpoints();
 
 app.Run();
 

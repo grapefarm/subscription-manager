@@ -1,0 +1,55 @@
+namespace SubscriptionManager.Api.Contracts;
+
+public sealed record CreateSubscriptionRequest(
+    string Name,
+    decimal Amount,
+    string? Currency,
+    string Cycle,
+    int BillingDay,
+    int? BillingMonth,
+    string Category,
+    int? RemindBeforeDays,
+    DateOnly? StartDate);
+
+public sealed record UpdateSubscriptionRequest(
+    string Name,
+    decimal Amount,
+    string? Currency,
+    string Cycle,
+    int BillingDay,
+    int? BillingMonth,
+    string Category,
+    int? RemindBeforeDays);
+
+public sealed record NextBillingDto(
+    Guid Id,
+    string Name,
+    decimal Amount,
+    string Currency,
+    DateOnly NextBillingDate,
+    int DaysUntilBilling);
+
+public sealed record SubscriptionSummaryDto(
+    decimal MonthlyTotal,
+    int ActiveCount,
+    NextBillingDto? NextBilling);
+
+public sealed record SubscriptionDetailDto(
+    Guid Id,
+    string Name,
+    decimal Amount,
+    string Currency,
+    string Cycle,
+    int BillingDay,
+    int? BillingMonth,
+    string Category,
+    string Status,
+    int RemindBeforeDays,
+    DateOnly StartDate,
+    DateOnly? LastUsedDate,
+    decimal MonthlyEquivalent,
+    DateOnly NextBillingDate,
+    int DaysUntilBilling,
+    decimal YearlySavings,
+    decimal EstimatedTotalPaid,
+    int? DaysSinceLastUsed);
