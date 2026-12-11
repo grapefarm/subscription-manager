@@ -1,3 +1,5 @@
+import type { SubscriptionCycle, SubscriptionStatus } from '../utils/subscriptionMath';
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -15,17 +17,26 @@ export interface SubscriptionItem {
   name: string;
   amount: number;
   currency: string;
-  cycle: 'monthly' | 'quarterly' | 'yearly';
+  cycle: SubscriptionCycle;
   billingDay: number;
   billingMonth: number | null;
   category: string;
-  status: 'active' | 'cancelled';
+  status: SubscriptionStatus;
   remindBeforeDays: number;
   startDate: string;
   lastUsedDate: string | null;
+  monthlyEquivalent: number;
+  nextBillingDate: string;
+  daysUntilBilling: number;
+  yearlySavings: number;
 }
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000';
+export interface SubscriptionDetail extends SubscriptionItem {
+  estimatedTotalPaid: number;
+  daysSinceLastUsed: number | null;
+}
+
+export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000';
 const STORAGE_KEY = 'subman_auth';
 
 export function loadStoredAuth(): AuthResponse | null {
@@ -45,7 +56,7 @@ export function saveStoredAuth(auth: AuthResponse | null): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(auth));
 }
 
-async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
+export async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
   try {
     const data = (await res.json()) as { message?: string };
     return data.message ?? fallback;
@@ -114,25 +125,26 @@ export async function refreshAuthToken(refreshToken: string): Promise<AuthRespon
   return (await res.json()) as AuthResponse;
 }
 
-export async function fetchSubscriptions(
+export async function authorizedFetch(
+  path: string,
   auth: AuthResponse,
-  onAuthChanged: (next: AuthResponse | null) => void
-): Promise<SubscriptionItem[]> {
-  const requestWithToken = (token: string) =>
-    fetch(`${API_BASE}/api/subscriptions`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
+  onAuthChanged: (next: AuthResponse | null) => void,
+  init: RequestInit = {}
+): Promise<Response> {
+  const send = (token: string) => {
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', `Bearer ${token}`);
+    return fetch(`${API_BASE}${path}`, { ...init, headers });
+  };
 
-  let res = await requestWithToken(auth.accessToken);
+  let res = await send(auth.accessToken);
 
   if (res.status === 401) {
     try {
       const refreshed = await refreshAuthToken(auth.refreshToken);
       saveStoredAuth(refreshed);
       onAuthChanged(refreshed);
-      res = await requestWithToken(refreshed.accessToken);
+      res = await send(refreshed.accessToken);
     } catch {
       saveStoredAuth(null);
       onAuthChanged(null);
@@ -140,11 +152,22 @@ export async function fetchSubscriptions(
     }
   }
 
+  if (res.status === 401) {
+    saveStoredAuth(null);
+    onAuthChanged(null);
+    throw new Error('登入已過期，請重新登入。');
+  }
+
+  return res;
+}
+
+export async function fetchSubscriptions(
+  auth: AuthResponse,
+  onAuthChanged: (next: AuthResponse | null) => void
+): Promise<SubscriptionItem[]> {
+  const res = await authorizedFetch('/api/subscriptions', auth, onAuthChanged);
+
   if (!res.ok) {
-    if (res.status === 401) {
-      saveStoredAuth(null);
-      onAuthChanged(null);
-    }
     throw new Error('無法載入訂閱清單，請重新登入。');
   }
 
