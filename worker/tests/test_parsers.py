@@ -657,3 +657,71 @@ def test_google_play_spotify_category_follows_service() -> None:
     assert gp_spotify[0].provider == "google_play"
     assert gp_spotify[0].item_name == "Spotify"
     assert gp_spotify[0].category == "音樂"
+
+
+def test_youtube_music_premium_subject_is_music() -> None:
+    yt_music_prem = parse_email_by_sender(
+        sender="YouTube <noreply@youtube.com>",
+        subject="Your YouTube Music Premium receipt",
+        body="Billing date: 2026-12-15. Total: NT$149.",
+        gmail_message_id="msg-yt-music-prem",
+    )
+    assert len(yt_music_prem) == 1
+    assert yt_music_prem[0].item_name == "YouTube Music"
+    assert yt_music_prem[0].category == "音樂"
+
+
+def test_html_table_skips_multilang_tax_shipping_payment_and_keeps_first_cell_only() -> None:
+    html_email = """
+    <html><body>
+      <table>
+        <tr><th>Item</th><th>Plan</th><th>Amount</th></tr>
+        <tr><td>iCloud+ with 200GB storage</td><td>Monthly plan</td><td>NT$90</td></tr>
+        <tr><td>iCloud+</td><td>Annual subscription</td><td>NT$900</td></tr>
+        <tr><td>營業稅</td><td></td><td>NT$45</td></tr>
+        <tr><td>稅額</td><td></td><td>NT$10</td></tr>
+        <tr><td>實付金額</td><td></td><td>NT$990</td></tr>
+        <tr><td>消費税</td><td></td><td>¥100</td></tr>
+        <tr><td>消費稅</td><td></td><td>¥100</td></tr>
+        <tr><td>税</td><td></td><td>¥50</td></tr>
+        <tr><td>Estimated VAT (5%)</td><td></td><td>$1.00</td></tr>
+        <tr><td>GST</td><td></td><td>$1.00</td></tr>
+        <tr><td>Sales Tax</td><td></td><td>$1.50</td></tr>
+        <tr><td>Shipping &amp; Handling</td><td></td><td>$5.00</td></tr>
+        <tr><td>Amount Paid</td><td></td><td>NT$990</td></tr>
+        <tr><td>Payment</td><td>Visa 1234</td><td>NT$990</td></tr>
+      </table>
+      <p>Billing date: 2026-12-10</p>
+    </body></html>
+    """
+    records = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=html_email,
+        gmail_message_id="msg-apple-tax-and-first-cell",
+    )
+    assert len(records) == 1
+    assert records[0].item_name == "iCloud+"
+    assert records[0].amount == Decimal("990.00")
+    assert records[0].category == "雲端"
+
+    # Separate single-item check for Plan column not merging into name & setting cycle=yearly
+    plan_col_email = """
+    <html><body>
+      <table>
+        <tr><td>iCloud+</td><td>Annual subscription</td><td>NT$900</td></tr>
+        <tr><td>VAT</td><td></td><td>NT$45</td></tr>
+      </table>
+      <p>Billing date: 2026-12-10</p>
+    </body></html>
+    """
+    plan_records = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=plan_col_email,
+        gmail_message_id="msg-apple-plan-col",
+    )
+    assert len(plan_records) == 1
+    assert plan_records[0].item_name == "iCloud+"
+    assert plan_records[0].cycle == "yearly"
+    assert plan_records[0].amount == Decimal("900.00")

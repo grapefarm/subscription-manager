@@ -112,9 +112,11 @@ def html_to_text(raw: str) -> str:
 class _TableRowHTMLParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
-        self.rows: list[str] = []
+        self.rows: list[list[str]] = []
         self._in_row = False
-        self._current_row: list[str] = []
+        self._in_cell = False
+        self._current_cells: list[str] = []
+        self._current_cell_parts: list[str] = []
         self._ignored_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -126,9 +128,12 @@ class _TableRowHTMLParser(HTMLParser):
             return
         if lower == "tr":
             self._in_row = True
-            self._current_row = []
-        elif self._in_row and lower in {"td", "th", "br", "div", "p"}:
-            self._current_row.append(" ")
+            self._current_cells = []
+        elif self._in_row and lower in {"td", "th"}:
+            self._in_cell = True
+            self._current_cell_parts = []
+        elif self._in_cell and lower in {"br", "div", "p"}:
+            self._current_cell_parts.append(" ")
 
     def handle_endtag(self, tag: str) -> None:
         lower = tag.lower()
@@ -138,36 +143,82 @@ class _TableRowHTMLParser(HTMLParser):
             return
         if self._ignored_depth > 0:
             return
-        if lower == "tr" and self._in_row:
-            row_text = re.sub(r"\s+", " ", html.unescape("".join(self._current_row))).strip()
-            if row_text:
-                self.rows.append(row_text)
+        if lower in {"td", "th"} and self._in_cell:
+            cell_text = re.sub(r"\s+", " ", html.unescape("".join(self._current_cell_parts))).strip()
+            if cell_text:
+                self._current_cells.append(cell_text)
+            self._in_cell = False
+            self._current_cell_parts = []
+        elif lower == "tr" and self._in_row:
+            if self._in_cell:
+                cell_text = re.sub(r"\s+", " ", html.unescape("".join(self._current_cell_parts))).strip()
+                if cell_text:
+                    self._current_cells.append(cell_text)
+                self._in_cell = False
+                self._current_cell_parts = []
+            if self._current_cells:
+                self.rows.append(self._current_cells)
             self._in_row = False
-            self._current_row = []
-        elif self._in_row and lower in {"td", "th", "div", "p"}:
-            self._current_row.append(" ")
+            self._current_cells = []
+        elif self._in_cell and lower in {"div", "p"}:
+            self._current_cell_parts.append(" ")
 
     def handle_data(self, data: str) -> None:
-        if self._ignored_depth == 0 and self._in_row:
-            self._current_row.append(data)
+        if self._ignored_depth == 0 and self._in_cell:
+            self._current_cell_parts.append(data)
 
     def handle_entityref(self, name: str) -> None:
-        if self._ignored_depth == 0 and self._in_row:
-            self._current_row.append(html.unescape(f"&{name};"))
+        if self._ignored_depth == 0 and self._in_cell:
+            self._current_cell_parts.append(html.unescape(f"&{name};"))
 
     def handle_charref(self, name: str) -> None:
-        if self._ignored_depth == 0 and self._in_row:
-            self._current_row.append(html.unescape(f"&#{name};"))
+        if self._ignored_depth == 0 and self._in_cell:
+            self._current_cell_parts.append(html.unescape(f"&#{name};"))
 
 
-def extract_html_table_rows(raw: str) -> list[str]:
-    """Extract normalized plain-text lines from HTML <tr> table rows using stdlib html.parser."""
+def extract_html_table_cells(raw: str) -> list[list[str]]:
+    """Extract per-row cell lists from HTML <tr>/<td>/<th> tables using stdlib html.parser."""
     if not raw or "<tr" not in raw.lower():
         return []
     parser = _TableRowHTMLParser()
     parser.feed(raw)
     parser.close()
     return parser.rows
+
+
+def extract_html_table_rows(raw: str) -> list[str]:
+    """Extract normalized plain-text lines from HTML <tr> table rows using stdlib html.parser."""
+    return [" ".join(cells) for cells in extract_html_table_cells(raw)]
+
+
+SKIP_RECEIPT_ROW_RE = re.compile(
+    r"(?:\b(?:subtotal|tax|vat|gst|sales\s+tax|shipping|amount\s+paid|payment|total|"
+    r"grand\s+total|discount|billing\s+date|next\s+billing\s+date|order)\b"
+    r"|小計|稅金|稅額|營業稅|實付金額|總計|總金額|合計|折扣|扣款日|下次扣款日|訂單|消費稅|消費税|税)",
+    re.IGNORECASE,
+)
+
+_KNOWN_SERVICE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bicloud\b", re.IGNORECASE), "iCloud+"),
+    (re.compile(r"\bapple\s+music\b", re.IGNORECASE), "Apple Music"),
+    (re.compile(r"\bapple\s+tv\b", re.IGNORECASE), "Apple TV"),
+    (re.compile(r"\bapple\s+one\b", re.IGNORECASE), "Apple One"),
+    (re.compile(r"\bapple\s+arcade\b", re.IGNORECASE), "Apple Arcade"),
+    (re.compile(r"\byoutube\s+music\b", re.IGNORECASE), "YouTube Music"),
+    (re.compile(r"\byoutube\b", re.IGNORECASE), "YouTube"),
+    (re.compile(r"\bspotify\b", re.IGNORECASE), "Spotify"),
+    (re.compile(r"\bnetflix\b", re.IGNORECASE), "Netflix"),
+    (re.compile(r"\bgoogle\s+one\b", re.IGNORECASE), "Google One"),
+    (re.compile(r"\bchatgpt\b", re.IGNORECASE), "ChatGPT"),
+)
+
+
+def canonicalize_known_service(name: str) -> str | None:
+    """Second-layer service name normalization for known subscription services."""
+    for pattern, canonical in _KNOWN_SERVICE_PATTERNS:
+        if pattern.search(name):
+            return canonical
+    return None
 
 
 @dataclass(frozen=True, slots=True)

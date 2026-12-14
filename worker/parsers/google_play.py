@@ -5,13 +5,15 @@ import re
 
 from .base import (
     ParsedReceiptRecord,
+    SKIP_RECEIPT_ROW_RE,
     _CURRENCY_TOKEN,
     _match_currency_amount,
     build_snippet,
+    canonicalize_known_service,
     extract_amount_and_currency,
     extract_billing_dates,
     extract_cycle,
-    extract_html_table_rows,
+    extract_html_table_cells,
     html_to_text,
     infer_category_by_service,
     merge_same_item_records,
@@ -28,15 +30,9 @@ _LINE_ITEM_RE = re.compile(
     re.IGNORECASE,
 )
 
-_SKIP_ROW_RE = re.compile(
-    r"^(?:subtotal|tax|total|grand\s+total|discount|billing\s+date|next\s+billing\s+date|order|"
-    r"小計|稅金|總計|總金額|合計|折扣|扣款日|下次扣款日|訂單)",
-    re.IGNORECASE,
-)
-
 _PLAN_STRIP_RE = re.compile(
     r"(?:\s*(?:\d+\s*(?:gb|tb)|premium|standard|basic|family|duo|student|individual|"
-    r"plus|pro|plan|annual|yearly|monthly|quarterly|"
+    r"plus|pro|plan|annual|yearly|monthly|quarterly|subscription|storage|"
     r"(?:個人|家庭|雙人|學生|高級|標準|基本)?方案|年繳|年額|月繳|季繳))\s*$",
     re.IGNORECASE,
 )
@@ -49,13 +45,17 @@ def _normalize_item_name(raw_name: str) -> str:
         if stripped == cleaned or not stripped:
             break
         cleaned = stripped
+    canonical = canonicalize_known_service(cleaned)
+    if canonical is not None:
+        return canonical
     return cleaned[:120] or "Google Play"
 
 
-def _infer_item_name_from_text(combined: str) -> str:
-    lower = combined.lower()
-    if "youtube music" in lower and "premium" not in lower:
+def _infer_item_name_from_text(clean_subject: str, clean_body: str) -> str:
+    combined = f"{clean_subject}\n{clean_body}"
+    if re.search(r"youtube\s+music", clean_subject, re.IGNORECASE):
         return "YouTube Music"
+    lower = combined.lower()
     if "youtube" in lower:
         return "YouTube"
     if "spotify" in lower:
@@ -68,19 +68,20 @@ def _infer_item_name_from_text(combined: str) -> str:
 
 
 def _extract_table_item_candidates(raw_body: str) -> list[tuple[str, str, str]]:
-    """Return list of (raw_item_name, amount_text, full_row_text) from HTML <tr> rows."""
+    """Return (first_cell_name, amount_text, full_row_text) from HTML <tr> rows."""
     candidates: list[tuple[str, str, str]] = []
     amount_re = re.compile(rf"({_CURRENCY_TOKEN})", re.IGNORECASE)
-    for row in extract_html_table_rows(raw_body):
-        if _SKIP_ROW_RE.search(row.strip()):
-            continue
-        amt_match = amount_re.search(row)
+    for cells in extract_html_table_cells(raw_body):
+        row_text = " ".join(cells)
+        amt_match = amount_re.search(row_text)
         if not amt_match:
             continue
-        raw_name = row[: amt_match.start()].strip(" -:|")
-        if not raw_name or _SKIP_ROW_RE.search(raw_name):
+        first_cell = cells[0]
+        first_amt = amount_re.search(first_cell)
+        raw_name = first_cell[: first_amt.start()].strip(" -:|") if first_amt else first_cell.strip(" -:|")
+        if not raw_name or SKIP_RECEIPT_ROW_RE.search(raw_name):
             continue
-        candidates.append((raw_name, amt_match.group(1), row))
+        candidates.append((raw_name, amt_match.group(1), row_text))
     return candidates
 
 
@@ -114,7 +115,7 @@ def parse_google_play_email(
     item_tuples: list[tuple[str, str, str]] = []
     for match in _LINE_ITEM_RE.finditer(clean_body):
         raw_item = match.group(1)
-        if not _SKIP_ROW_RE.search(raw_item.strip()):
+        if not SKIP_RECEIPT_ROW_RE.search(raw_item.strip()):
             item_tuples.append((raw_item, match.group(2), match.group(0)))
 
     if not item_tuples:
@@ -157,7 +158,7 @@ def parse_google_play_email(
         return []
 
     amount, currency = amount_currency
-    item_name = _infer_item_name_from_text(combined)
+    item_name = _infer_item_name_from_text(clean_subject, clean_body)
     category = infer_category_by_service(item_name, "google_play")
     try:
         return [

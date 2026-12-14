@@ -25,12 +25,7 @@ _ITEM_LINE_RE = re.compile(
 def _is_youtube_music_receipt(clean_subject: str, clean_body: str) -> bool:
     candidates = [clean_subject]
     candidates.extend(m.group(1) for m in _ITEM_LINE_RE.finditer(clean_body))
-    for text in candidates:
-        if re.search(r"youtube\s+music", text, re.IGNORECASE) and not re.search(
-            r"premium", text, re.IGNORECASE
-        ):
-            return True
-    return False
+    return any(re.search(r"youtube\s+music", text, re.IGNORECASE) for text in candidates)
 
 
 def parse_youtube_email(
