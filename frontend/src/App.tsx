@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react';
-import { ChartColumn, ChevronRight, House, Plus, Search, Wallet } from 'lucide-react';
+import { Bell, ChartColumn, ChevronRight, House, Plus, Search, Settings, Wallet } from 'lucide-react';
 import {
   fetchSubscriptions,
   loadStoredAuth,
@@ -16,16 +16,22 @@ import {
   cancelSubscription,
   checkInSubscription,
   createSubscription,
+  exportSubscriptions,
+  fetchReminders,
   fetchSubscriptionDetail,
   fetchSubscriptionSummary,
+  importSubscriptions,
   reactivateSubscription,
   updateSubscription,
+  type ExportedSubscription,
+  type ReminderItem,
   type SaveSubscriptionInput,
 } from './api/subscriptions';
 import { AnalyticsView } from './components/AnalyticsView';
 import { BottomQuickAddBar } from './components/BottomQuickAddBar';
 import { BrandBadge } from './components/BrandBadge';
 import { SearchCommandModal } from './components/SearchCommandModal';
+import { SettingsModal } from './components/SettingsModal';
 import { SubscriptionDetailModal } from './components/SubscriptionDetailModal';
 import { SubscriptionFormModal } from './components/SubscriptionFormModal';
 import { SUBSCRIPTION_CATEGORIES } from './data/presetServices';
@@ -73,6 +79,10 @@ export default function App() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSubmitting, setSettingsSubmitting] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [selectedDetail, setSelectedDetail] = useState<SubscriptionDetail | null>(null);
   const [detailSubmitting, setDetailSubmitting] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
@@ -85,12 +95,14 @@ export default function App() {
   const authSessionKey = auth ? `${auth.user.id}:${auth.user.email}` : null;
 
   const reloadDashboard = useCallback(async (currentAuth: AuthResponse) => {
-    const [items, nextSummary] = await Promise.all([
+    const [items, nextSummary, nextReminders] = await Promise.all([
       fetchSubscriptions(currentAuth, setAuth),
       fetchSubscriptionSummary(loadStoredAuth() ?? currentAuth, setAuth),
+      fetchReminders(loadStoredAuth() ?? currentAuth, setAuth),
     ]);
     setSubscriptions(items);
     setSummary(nextSummary);
+    setReminders(nextReminders);
   }, []);
 
   useEffect(() => {
@@ -111,6 +123,7 @@ export default function App() {
   useEffect(() => {
     if (!authSessionKey) {
       setSubscriptions([]);
+      setReminders([]);
       setSummary({
         monthlyTotal: 0,
         activeCount: 0,
@@ -126,6 +139,7 @@ export default function App() {
     const currentAuth = loadStoredAuth() ?? auth;
     if (!currentAuth) {
       setSubscriptions([]);
+      setReminders([]);
       return;
     }
 
@@ -140,11 +154,15 @@ export default function App() {
       fetchSubscriptionSummary(currentAuth, (nextAuth) => {
         if (!cancelled) setAuth(nextAuth);
       }),
+      fetchReminders(currentAuth, (nextAuth) => {
+        if (!cancelled) setAuth(nextAuth);
+      }),
     ])
-      .then(([items, nextSummary]) => {
+      .then(([items, nextSummary, nextReminders]) => {
         if (!cancelled) {
           setSubscriptions(items);
           setSummary(nextSummary);
+          setReminders(nextReminders);
         }
       })
       .catch((err: unknown) => {
@@ -252,6 +270,7 @@ export default function App() {
     saveStoredAuth(null);
     setAuth(null);
     setSubscriptions([]);
+    setReminders([]);
     setSummary({
       monthlyTotal: 0,
       activeCount: 0,
@@ -264,10 +283,54 @@ export default function App() {
     setSelectedDetail(null);
     setFormOpen(false);
     setSearchOpen(false);
+    setSettingsOpen(false);
     setContextMenu(null);
     setEmail('');
     setPassword('');
     setAuthError(null);
+  }
+
+  async function handleExportJson() {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth) return;
+
+    setSettingsSubmitting(true);
+    setSettingsError(null);
+    try {
+      const payload = await exportSubscriptions(currentAuth, setAuth);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `subscriptions-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      showToast('已匯出 JSON 備份');
+    } catch (err: unknown) {
+      setSettingsError(err instanceof Error ? err.message : '匯出失敗');
+    } finally {
+      setSettingsSubmitting(false);
+    }
+  }
+
+  async function handleImportJson(items: ExportedSubscription[]) {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth) return;
+
+    setSettingsSubmitting(true);
+    setSettingsError(null);
+    try {
+      const result = await importSubscriptions(items, currentAuth, setAuth);
+      await reloadDashboard(loadStoredAuth() ?? currentAuth);
+      setSettingsOpen(false);
+      showToast(`已匯入 ${result.importedCount} 筆訂閱（略過 ${result.skippedCount} 筆重複）`);
+    } catch (err: unknown) {
+      setSettingsError(err instanceof Error ? err.message : '匯入失敗');
+    } finally {
+      setSettingsSubmitting(false);
+    }
   }
 
   async function handleOpenDetailById(id: string) {
@@ -428,6 +491,17 @@ export default function App() {
                   className="inline-flex items-center justify-center w-11 h-11 rounded-full hover:bg-surface-hover text-ink-secondary cursor-pointer"
                 >
                   <Search size={20} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsError(null);
+                    setSettingsOpen(true);
+                  }}
+                  aria-label="設定"
+                  className="inline-flex items-center justify-center w-11 h-11 rounded-full hover:bg-surface-hover text-ink-secondary cursor-pointer"
+                >
+                  <Settings size={20} strokeWidth={1.8} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -620,6 +694,39 @@ export default function App() {
                     {formatCurrencyTwd(nextBilling.amount, nextBilling.currency)}
                   </span>
                 </button>
+              )}
+
+              {reminders.length > 0 && (
+                <div
+                  aria-label="扣款提醒"
+                  className="p-4 rounded-xl bg-warning-bg border border-border space-y-2"
+                >
+                  <div className="flex items-center gap-2 text-warning">
+                    <Bell size={20} strokeWidth={1.8} aria-hidden="true" />
+                    <span className="text-label text-ink">
+                      即將扣款提醒（{reminders.length} 筆）
+                    </span>
+                  </div>
+                  <ul className="space-y-1">
+                    {reminders.map((r) => (
+                      <li key={r.id}>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenDetailById(r.id)}
+                          className="w-full flex items-center justify-between text-body-sm text-ink hover:underline text-left cursor-pointer"
+                        >
+                          <span>
+                            {r.name} ·{' '}
+                            {r.daysUntilBilling === 0 ? '今天扣款' : `${r.daysUntilBilling} 天後`}
+                          </span>
+                          <span className="tabular-nums font-medium">
+                            {formatCurrencyTwd(r.amount, r.currency)}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
             </section>
 
@@ -831,6 +938,16 @@ export default function App() {
           onSelect={(item) => {
             void handleOpenDetailById(item.id);
           }}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          submitting={settingsSubmitting}
+          error={settingsError}
+          onClose={() => setSettingsOpen(false)}
+          onExport={handleExportJson}
+          onImport={handleImportJson}
         />
       )}
 

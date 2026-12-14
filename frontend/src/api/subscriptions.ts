@@ -20,6 +20,43 @@ export interface SaveSubscriptionInput {
   notes?: string | null;
 }
 
+export interface ExportedSubscription {
+  name: string;
+  amount: number;
+  currency: string;
+  cycle: SubscriptionCycle;
+  billingDay: number;
+  billingMonth: number | null;
+  category: string;
+  status: 'active' | 'cancelled';
+  remindBeforeDays: number;
+  startDate: string;
+  lastUsedDate: string | null;
+  notes: string | null;
+}
+
+export interface SubscriptionExportPayload {
+  version: number;
+  exportedAt: string;
+  subscriptions: ExportedSubscription[];
+}
+
+export interface ImportSubscriptionsResult {
+  importedCount: number;
+  skippedCount: number;
+  totalCount: number;
+}
+
+export interface ReminderItem {
+  id: string;
+  name: string;
+  amount: number;
+  currency: string;
+  nextBillingDate: string;
+  daysUntilBilling: number;
+  remindBeforeDays: number;
+}
+
 export async function fetchSubscriptionSummary(
   auth: AuthResponse,
   onAuthChanged: (next: AuthResponse | null) => void
@@ -116,4 +153,42 @@ export async function checkInSubscription(
     throw new Error(await parseErrorMessage(res, '打卡失敗。'));
   }
   return (await res.json()) as SubscriptionDetail;
+}
+
+export async function exportSubscriptions(
+  auth: AuthResponse,
+  onAuthChanged: (next: AuthResponse | null) => void
+): Promise<SubscriptionExportPayload> {
+  const res = await authorizedFetch('/api/subscriptions/export', auth, onAuthChanged);
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, '匯出備份失敗。'));
+  }
+  return (await res.json()) as SubscriptionExportPayload;
+}
+
+export async function importSubscriptions(
+  subscriptions: ExportedSubscription[],
+  auth: AuthResponse,
+  onAuthChanged: (next: AuthResponse | null) => void
+): Promise<ImportSubscriptionsResult> {
+  const res = await authorizedFetch('/api/subscriptions/import', auth, onAuthChanged, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subscriptions }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, '匯入備份失敗，請確認 JSON 格式。'));
+  }
+  return (await res.json()) as ImportSubscriptionsResult;
+}
+
+export async function fetchReminders(
+  auth: AuthResponse,
+  onAuthChanged: (next: AuthResponse | null) => void
+): Promise<ReminderItem[]> {
+  const res = await authorizedFetch('/api/subscriptions/reminders', auth, onAuthChanged);
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, '無法載入扣款提醒。'));
+  }
+  return (await res.json()) as ReminderItem[];
 }
