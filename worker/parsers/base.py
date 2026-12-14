@@ -204,6 +204,8 @@ _KNOWN_SERVICE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bapple\s+tv\b", re.IGNORECASE), "Apple TV"),
     (re.compile(r"\bapple\s+one\b", re.IGNORECASE), "Apple One"),
     (re.compile(r"\bapple\s+arcade\b", re.IGNORECASE), "Apple Arcade"),
+    (re.compile(r"\byoutube\s+tv\b", re.IGNORECASE), "YouTube TV"),
+    (re.compile(r"\byoutube\s+kids\b", re.IGNORECASE), "YouTube Kids"),
     (re.compile(r"\byoutube\s+music\b", re.IGNORECASE), "YouTube Music"),
     (re.compile(r"\byoutube\b(?!\s+(?:tv|kids|music))", re.IGNORECASE), "YouTube"),
     (re.compile(r"\bspotify\b", re.IGNORECASE), "Spotify"),
@@ -214,11 +216,16 @@ _KNOWN_SERVICE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 
 def canonicalize_known_service(name: str) -> str | None:
-    """Second-layer service name normalization for known subscription services."""
+    """Second-layer service name normalization choosing earliest (then longest) match."""
+    best: tuple[int, int, str] | None = None
     for pattern, canonical in _KNOWN_SERVICE_PATTERNS:
-        if pattern.search(name):
-            return canonical
-    return None
+        match = pattern.search(name)
+        if match is None:
+            continue
+        candidate = (match.start(), -len(canonical), canonical)
+        if best is None or candidate < best:
+            best = candidate
+    return best[2] if best is not None else None
 
 
 @dataclass(frozen=True, slots=True)

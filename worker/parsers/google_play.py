@@ -30,6 +30,11 @@ _LINE_ITEM_RE = re.compile(
     re.IGNORECASE,
 )
 
+_LABELED_ITEM_ONLY_RE = re.compile(
+    r"(?:item|品項|項目|商品|subscription|訂閱)\s*[:：]\s*([^\n\r|.。]+)",
+    re.IGNORECASE,
+)
+
 _PLAN_STRIP_RE = re.compile(
     r"(?:\s*(?:\d+\s*(?:gb|tb)|premium|standard|basic|family|duo|student|individual|"
     r"plus|pro|plan|annual|yearly|monthly|quarterly|subscription|storage|"
@@ -52,14 +57,23 @@ def _normalize_item_name(raw_name: str) -> str:
 
 
 def _infer_item_name_from_text(clean_subject: str, clean_body: str) -> str:
-    combined = f"{clean_subject}\n{clean_body}"
+    for match in _LABELED_ITEM_ONLY_RE.finditer(clean_body):
+        labeled = match.group(1).strip()
+        if SKIP_RECEIPT_ROW_RE.search(labeled):
+            continue
+        canonical = canonicalize_known_service(labeled)
+        if canonical is not None:
+            return canonical
+
+    if re.search(r"youtube\s+tv", clean_subject, re.IGNORECASE):
+        return "YouTube TV"
+    if re.search(r"youtube\s+kids", clean_subject, re.IGNORECASE):
+        return "YouTube Kids"
     if re.search(r"youtube\s+music", clean_subject, re.IGNORECASE):
         return "YouTube Music"
+
+    combined = f"{clean_subject}\n{clean_body}"
     lower = combined.lower()
-    if "youtube tv" in lower:
-        return "YouTube TV"
-    if "youtube kids" in lower:
-        return "YouTube Kids"
     if "youtube" in lower:
         return "YouTube"
     if "spotify" in lower:

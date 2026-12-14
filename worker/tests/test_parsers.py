@@ -825,3 +825,72 @@ def test_youtube_sender_tv_and_kids_stay_distinct_from_youtube() -> None:
     assert kids[0].item_name == "YouTube Kids"
     assert kids[0].category == "影音"
     assert kids[0].amount == Decimal("149.00")
+
+
+def test_google_play_and_apple_item_lines_ignore_promo_between_item_and_amount() -> None:
+    gp = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body=(
+            "<p>Order GPA.1111-2222</p><p>Billing date: 2026-12-16</p>"
+            "<p>Item: YouTube Premium</p><p>Also try YouTube Music Premium free.</p>"
+            "<p>Amount NT$199</p>"
+        ),
+        gmail_message_id="msg-gp-item-promo",
+    )
+    assert len(gp) == 1
+    assert gp[0].item_name == "YouTube"
+    assert gp[0].category == "影音"
+    assert gp[0].amount == Decimal("199.00")
+
+    apple = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=(
+            "<p>Billing date: 2026-12-16</p>"
+            "<p>Item: YouTube Premium</p><p>Also try YouTube Music Premium free.</p>"
+            "<p>Amount NT$199</p>"
+        ),
+        gmail_message_id="msg-apple-item-promo",
+    )
+    assert len(apple) == 1
+    assert apple[0].item_name == "YouTube"
+    assert apple[0].category == "影音"
+    assert apple[0].amount == Decimal("199.00")
+
+
+def test_google_play_unlabeled_body_ignores_tv_and_kids_ads() -> None:
+    records = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body=(
+            "Order GPA.3333-4444. Billing date: 2026-12-16. "
+            "YouTube Premium NT$199. Watch live TV with YouTube TV or Kids love YouTube Kids."
+        ),
+        gmail_message_id="msg-gp-unlabeled-promo",
+    )
+    assert len(records) == 1
+    assert records[0].item_name == "YouTube"
+    assert records[0].category == "影音"
+
+
+def test_apple_subject_only_youtube_tv_and_kids() -> None:
+    tv = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your YouTube TV receipt",
+        body="Billing date: 2026-12-16. Total: NT$2,500.",
+        gmail_message_id="msg-apple-subj-tv",
+    )
+    assert len(tv) == 1
+    assert tv[0].item_name == "YouTube TV"
+    assert tv[0].category == "影音"
+
+    kids = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your YouTube Kids receipt",
+        body="Billing date: 2026-12-16. Total: NT$149.",
+        gmail_message_id="msg-apple-subj-kids",
+    )
+    assert len(kids) == 1
+    assert kids[0].item_name == "YouTube Kids"
+    assert kids[0].category == "影音"

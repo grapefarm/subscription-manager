@@ -30,6 +30,11 @@ _APPLE_ITEM_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_APPLE_LABELED_ITEM_ONLY_RE = re.compile(
+    r"(?:item|品項|項目|訂閱項目|subscription)\s*[:：]\s*([^\n\r|.。]+)",
+    re.IGNORECASE,
+)
+
 _PLAN_STRIP_RE = re.compile(
     r"(?:\s*(?:\d+\s*(?:gb|tb)|premium|standard|basic|family|duo|student|individual|"
     r"plus|pro|plan|annual|yearly|monthly|quarterly|subscription|storage|"
@@ -51,10 +56,22 @@ def _normalize_apple_item_name(raw_name: str) -> str:
     return cleaned[:120] or "Apple"
 
 
-def _infer_single_apple_item_name(combined: str) -> str:
-    canonical = canonicalize_known_service(combined)
-    if canonical is not None:
-        return canonical
+def _infer_single_apple_item_name(clean_subject: str, clean_body: str) -> str:
+    for match in _APPLE_LABELED_ITEM_ONLY_RE.finditer(clean_body):
+        labeled = match.group(1).strip()
+        if SKIP_RECEIPT_ROW_RE.search(labeled):
+            continue
+        canonical = canonicalize_known_service(labeled)
+        if canonical is not None:
+            return canonical
+
+    from_subject = canonicalize_known_service(clean_subject)
+    if from_subject is not None:
+        return from_subject
+
+    from_body = canonicalize_known_service(clean_body)
+    if from_body is not None:
+        return from_body
     return "Apple"
 
 
@@ -148,7 +165,7 @@ def parse_apple_email(
         return []
 
     amount, currency = amount_currency
-    item_name = _infer_single_apple_item_name(combined)
+    item_name = _infer_single_apple_item_name(clean_subject, clean_body)
     cycle = extract_cycle(combined, default="monthly")
     category = infer_category_by_service(item_name, "apple")
 
