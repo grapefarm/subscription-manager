@@ -32,6 +32,19 @@ function getCategoryStyle(category: string) {
   return CATEGORY_STYLE[category] ?? CATEGORY_STYLE['其他'];
 }
 
+const TOOLTIP_CONTENT_STYLE = {
+  backgroundColor: 'var(--color-surface)',
+  borderColor: 'var(--color-border)',
+  borderRadius: 'var(--radius-md)',
+  color: 'var(--color-ink)',
+  fontSize: 'var(--text-caption)',
+  boxShadow: 'none',
+};
+
+const TOOLTIP_ITEM_STYLE = {
+  color: 'var(--color-ink)',
+};
+
 export function AnalyticsView({ summary, loading, onAddClick }: AnalyticsViewProps) {
   if (loading) {
     return (
@@ -131,6 +144,8 @@ export function AnalyticsView({ summary, loading, onAddClick }: AnalyticsViewPro
                     ))}
                   </Pie>
                   <Tooltip
+                    contentStyle={TOOLTIP_CONTENT_STYLE}
+                    itemStyle={TOOLTIP_ITEM_STYLE}
                     formatter={(value) => formatCurrencyTwd(Number(value))}
                   />
                 </PieChart>
@@ -182,9 +197,11 @@ export function AnalyticsView({ summary, loading, onAddClick }: AnalyticsViewPro
               <div className="w-full h-60">
                 <ResponsiveContainer width="100%" height={240} minWidth={240}>
                   <BarChart data={summary.monthlySeries}>
-                    <XAxis dataKey="month" tick={{ fontSize: 12 }} />
-                    <YAxis tick={{ fontSize: 12 }} />
+                    <XAxis dataKey="month" tick={{ fill: 'var(--color-ink-secondary)' }} />
+                    <YAxis tick={{ fill: 'var(--color-ink-secondary)' }} />
                     <Tooltip
+                      contentStyle={TOOLTIP_CONTENT_STYLE}
+                      itemStyle={TOOLTIP_ITEM_STYLE}
                       formatter={(value) => formatCurrencyTwd(Number(value))}
                     />
                     <Bar

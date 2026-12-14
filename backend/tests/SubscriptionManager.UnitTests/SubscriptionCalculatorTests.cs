@@ -124,5 +124,31 @@ public class SubscriptionCalculatorTests
         Assert.Equal(2, multiSeries.Count);
         Assert.Equal(("2026-11", 390.00m), multiSeries[0]);
         Assert.Equal(("2026-12", 415.00m), multiSeries[1]);
+        Assert.Equal(25.00m, multiSeries[^1].MonthlyAverage - multiSeries[^2].MonthlyAverage);
+    }
+
+    [Fact]
+    public void HasMixedCycles_ReturnsTrueOnlyForTwoOrMoreDistinctActiveCycles()
+    {
+        var sameCycle = new[]
+        {
+            new Subscription { Cycle = SubscriptionCycle.Monthly, Status = SubscriptionStatus.Active },
+            new Subscription { Cycle = SubscriptionCycle.Monthly, Status = SubscriptionStatus.Active }
+        };
+        Assert.False(SubscriptionCalculator.HasMixedCycles(sameCycle));
+
+        var mixedWithCancelled = new[]
+        {
+            new Subscription { Cycle = SubscriptionCycle.Monthly, Status = SubscriptionStatus.Active },
+            new Subscription { Cycle = SubscriptionCycle.Yearly, Status = SubscriptionStatus.Cancelled }
+        };
+        Assert.False(SubscriptionCalculator.HasMixedCycles(mixedWithCancelled));
+
+        var mixedActive = new[]
+        {
+            new Subscription { Cycle = SubscriptionCycle.Monthly, Status = SubscriptionStatus.Active },
+            new Subscription { Cycle = SubscriptionCycle.Yearly, Status = SubscriptionStatus.Active }
+        };
+        Assert.True(SubscriptionCalculator.HasMixedCycles(mixedActive));
     }
 }

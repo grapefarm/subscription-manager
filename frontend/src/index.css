@@ -121,3 +121,7 @@
   --destructive: var(--color-danger);
   --radius: 10px;
 }
+
+.recharts-cartesian-axis-tick-value {
+  font-size: var(--text-caption);
+}

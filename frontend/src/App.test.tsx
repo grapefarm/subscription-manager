@@ -499,6 +499,20 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
     expect(screen.queryByLabelText('每月支出長條圖')).not.toBeInTheDocument();
   });
 
+  it('shows pie chart without bar chart when 2+ subscriptions share the same cycle', async () => {
+    dbItems = [INITIAL_SUBSCRIPTIONS[0], INITIAL_SUBSCRIPTIONS[1]];
+    window.history.replaceState(null, '', '/analytics');
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('類別占比圓餅圖')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByLabelText('每月支出長條圖')).not.toBeInTheDocument();
+  });
+
   it('shows empty state without charts when 0 active subscriptions exist', async () => {
     dbItems = [];
     window.history.replaceState(null, '', '/analytics');
@@ -511,6 +525,20 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
     });
 
     expect(screen.queryByLabelText('類別占比圓餅圖')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('每月支出長條圖')).not.toBeInTheDocument();
+  });
+
+  it('shows pie chart without bar chart when 2+ subscriptions share the same cycle', async () => {
+    dbItems = [INITIAL_SUBSCRIPTIONS[0], INITIAL_SUBSCRIPTIONS[1]];
+    window.history.replaceState(null, '', '/analytics');
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('類別占比圓餅圖')).toBeInTheDocument();
+    });
+
     expect(screen.queryByLabelText('每月支出長條圖')).not.toBeInTheDocument();
   });
 
