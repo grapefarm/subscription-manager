@@ -56,6 +56,10 @@ def _infer_item_name_from_text(clean_subject: str, clean_body: str) -> str:
     if re.search(r"youtube\s+music", clean_subject, re.IGNORECASE):
         return "YouTube Music"
     lower = combined.lower()
+    if "youtube tv" in lower:
+        return "YouTube TV"
+    if "youtube kids" in lower:
+        return "YouTube Kids"
     if "youtube" in lower:
         return "YouTube"
     if "spotify" in lower:

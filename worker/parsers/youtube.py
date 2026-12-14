@@ -17,7 +17,8 @@ _YOUTUBE_KEYWORDS = re.compile(
     re.IGNORECASE,
 )
 _ITEM_LINE_RE = re.compile(
-    r"(?:item|品項|項目|訂閱項目|subscription|plan|方案)\s*[:：]\s*([^\n\r]+)",
+    r"(?:item|品項|項目|訂閱項目|subscription|plan|方案)\s*[:：]\s*(.+?)\s+"
+    r"(?:NT\$|TWD|US\$|USD|JPY|EUR|¥|￥|\$|€)\s*[0-9]",
     re.IGNORECASE,
 )
 

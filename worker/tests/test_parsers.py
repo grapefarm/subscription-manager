@@ -725,3 +725,45 @@ def test_html_table_skips_multilang_tax_shipping_payment_and_keeps_first_cell_on
     assert plan_records[0].item_name == "iCloud+"
     assert plan_records[0].cycle == "yearly"
     assert plan_records[0].amount == Decimal("900.00")
+
+
+def test_youtube_item_line_stops_before_amount_and_ignores_trailing_music_promo() -> None:
+    records = parse_email_by_sender(
+        sender="YouTube <noreply@youtube.com>",
+        subject="Your YouTube receipt",
+        body=(
+            "<p>Billing date: 2026-12-15</p>"
+            "<p>Item: YouTube Premium NT$199</p>"
+            "<p>Also try YouTube Music Premium free.</p>"
+        ),
+        gmail_message_id="msg-yt-item-trailing-promo",
+    )
+    assert len(records) == 1
+    assert records[0].item_name == "YouTube"
+    assert records[0].category == "影音"
+    assert records[0].amount == Decimal("199.00")
+
+
+def test_youtube_tv_and_youtube_kids_remain_separate_from_youtube() -> None:
+    html_table = """
+    <html><body>
+      <table>
+        <tr><td>YouTube TV</td><td>NT$2,500</td></tr>
+        <tr><td>YouTube Kids</td><td>NT$120</td></tr>
+        <tr><td>YouTube Premium</td><td>NT$199</td></tr>
+      </table>
+      <p>Billing date: 2026-12-15</p>
+    </body></html>
+    """
+    records = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body=html_table,
+        gmail_message_id="msg-gp-yt-variants",
+    )
+    assert len(records) == 3
+    by_name = {r.item_name: r for r in records}
+    assert set(by_name.keys()) == {"YouTube TV", "YouTube Kids", "YouTube"}
+    assert by_name["YouTube TV"].amount == Decimal("2500.00")
+    assert by_name["YouTube Kids"].amount == Decimal("120.00")
+    assert by_name["YouTube"].amount == Decimal("199.00")

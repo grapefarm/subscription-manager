@@ -205,7 +205,7 @@ _KNOWN_SERVICE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bapple\s+one\b", re.IGNORECASE), "Apple One"),
     (re.compile(r"\bapple\s+arcade\b", re.IGNORECASE), "Apple Arcade"),
     (re.compile(r"\byoutube\s+music\b", re.IGNORECASE), "YouTube Music"),
-    (re.compile(r"\byoutube\b", re.IGNORECASE), "YouTube"),
+    (re.compile(r"\byoutube\b(?!\s+(?:tv|kids|music))", re.IGNORECASE), "YouTube"),
     (re.compile(r"\bspotify\b", re.IGNORECASE), "Spotify"),
     (re.compile(r"\bnetflix\b", re.IGNORECASE), "Netflix"),
     (re.compile(r"\bgoogle\s+one\b", re.IGNORECASE), "Google One"),
