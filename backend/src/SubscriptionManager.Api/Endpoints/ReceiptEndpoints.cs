@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using SubscriptionManager.Api.Contracts;
 using SubscriptionManager.Core.Entities;
@@ -387,6 +388,10 @@ public static class ReceiptEndpoints
         return Guid.TryParse(idClaim, out userId);
     }
 
+    private static readonly Regex AttachedPlanSuffixRegex = new(
+        @"(?:\d+\s*(?:gb|tb)|(?:個人|家庭|雙人|學生|高級|標準|基本)?方案|個人|家庭|雙人|學生|高級|標準|基本)$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private static readonly HashSet<string> PlanSuffixTokens = new(StringComparer.OrdinalIgnoreCase)
     {
         "premium", "standard", "basic", "family", "duo", "student", "individual",
@@ -396,10 +401,21 @@ public static class ReceiptEndpoints
     private static string NormalizeSubscriptionName(string name)
     {
         var cleaned = name.Trim().Replace("+", " ");
+        cleaned = Regex.Replace(cleaned, @"\b\d+\s*(?:gb|tb)\b", " ", RegexOptions.IgnoreCase);
         var tokens = cleaned
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Where(t => !PlanSuffixTokens.Contains(t));
         var joined = string.Concat(tokens).ToLowerInvariant();
+        while (true)
+        {
+            var stripped = AttachedPlanSuffixRegex.Replace(joined, string.Empty);
+            if (stripped == joined || string.IsNullOrEmpty(stripped))
+            {
+                break;
+            }
+            joined = stripped;
+        }
+
         return string.IsNullOrEmpty(joined)
             ? name.Trim().ToLowerInvariant()
             : joined;

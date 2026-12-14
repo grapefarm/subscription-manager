@@ -486,4 +486,129 @@ public class ReceiptWorkflowTests(TestWebApplicationFactory factory)
         Assert.Equal("Spotify", subs[0].Name);
         Assert.Equal(179.00m, subs[0].Amount);
     }
+
+    [Fact]
+    public async Task ConfirmReceipt_MergesNetflixStandardAndAttachedChinesePlan_ButKeepsAppleMusicAndAppleTvSeparate()
+    {
+        var client = await CreateRegisteredClientAsync();
+
+        var createNetflix = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest(
+                "Netflix",
+                390.00m,
+                "TWD",
+                "monthly",
+                15,
+                null,
+                "影音",
+                3,
+                new DateOnly(2026, 12, 15),
+                null));
+        Assert.Equal(HttpStatusCode.Created, createNetflix.StatusCode);
+
+        var createAppleMusic = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest(
+                "Apple Music",
+                165.00m,
+                "TWD",
+                "monthly",
+                10,
+                null,
+                "音樂",
+                3,
+                new DateOnly(2026, 12, 10),
+                null));
+        Assert.Equal(HttpStatusCode.Created, createAppleMusic.StatusCode);
+
+        var profile = await client.GetFromJsonAsync<AuthUserDto>("/api/auth/me");
+        Assert.NotNull(profile);
+
+        var nfStandardId = Guid.NewGuid();
+        var nfChineseId = Guid.NewGuid();
+        var appleTvId = Guid.NewGuid();
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.ParsedReceipts.AddRange(
+                new ParsedReceipt
+                {
+                    Id = nfStandardId,
+                    UserId = profile.Id,
+                    Provider = "netflix",
+                    ItemName = "Netflix Standard",
+                    Amount = 420.00m,
+                    Currency = "TWD",
+                    BillingDate = new DateOnly(2026, 12, 15),
+                    GmailMessageId = $"msg-nf-std-{Guid.NewGuid():N}",
+                    RawSnippet = "Netflix Standard NT$420",
+                    Cycle = SubscriptionCycle.Monthly,
+                    Status = ParsedReceiptStatus.Pending,
+                    CreatedAt = DateTimeOffset.UtcNow
+                },
+                new ParsedReceipt
+                {
+                    Id = nfChineseId,
+                    UserId = profile.Id,
+                    Provider = "netflix",
+                    ItemName = "Netflix標準方案",
+                    Amount = 460.00m,
+                    Currency = "TWD",
+                    BillingDate = new DateOnly(2026, 12, 16),
+                    GmailMessageId = $"msg-nf-zh-{Guid.NewGuid():N}",
+                    RawSnippet = "Netflix標準方案 NT$460",
+                    Cycle = SubscriptionCycle.Monthly,
+                    Status = ParsedReceiptStatus.Pending,
+                    CreatedAt = DateTimeOffset.UtcNow
+                },
+                new ParsedReceipt
+                {
+                    Id = appleTvId,
+                    UserId = profile.Id,
+                    Provider = "apple",
+                    ItemName = "Apple TV",
+                    Amount = 250.00m,
+                    Currency = "TWD",
+                    BillingDate = new DateOnly(2026, 12, 18),
+                    GmailMessageId = $"msg-apple-tv-{Guid.NewGuid():N}",
+                    RawSnippet = "Apple TV NT$250",
+                    Cycle = SubscriptionCycle.Monthly,
+                    Status = ParsedReceiptStatus.Pending,
+                    CreatedAt = DateTimeOffset.UtcNow
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var c1 = await client.PostAsJsonAsync($"/api/receipts/{nfStandardId}/confirm", new ConfirmReceiptRequest());
+        Assert.Equal(HttpStatusCode.OK, c1.StatusCode);
+        var b1 = await c1.Content.ReadFromJsonAsync<ConfirmReceiptResponse>();
+        Assert.NotNull(b1);
+        Assert.True(b1.MergedWithExisting);
+        Assert.Equal("Netflix", b1.Subscription.Name);
+        Assert.Equal(420.00m, b1.Subscription.Amount);
+
+        var c2 = await client.PostAsJsonAsync($"/api/receipts/{nfChineseId}/confirm", new ConfirmReceiptRequest());
+        Assert.Equal(HttpStatusCode.OK, c2.StatusCode);
+        var b2 = await c2.Content.ReadFromJsonAsync<ConfirmReceiptResponse>();
+        Assert.NotNull(b2);
+        Assert.True(b2.MergedWithExisting);
+        Assert.Equal("Netflix", b2.Subscription.Name);
+        Assert.Equal(460.00m, b2.Subscription.Amount);
+
+        var c3 = await client.PostAsJsonAsync($"/api/receipts/{appleTvId}/confirm", new ConfirmReceiptRequest("影音", "monthly"));
+        Assert.Equal(HttpStatusCode.OK, c3.StatusCode);
+        var b3 = await c3.Content.ReadFromJsonAsync<ConfirmReceiptResponse>();
+        Assert.NotNull(b3);
+        Assert.False(b3.MergedWithExisting);
+        Assert.Equal("Apple TV", b3.Subscription.Name);
+
+        var subs = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(subs);
+        Assert.Equal(3, subs.Count);
+        Assert.Contains(subs, s => s.Name == "Netflix" && s.Amount == 460.00m);
+        Assert.Contains(subs, s => s.Name == "Apple Music" && s.Amount == 165.00m);
+        Assert.Contains(subs, s => s.Name == "Apple TV" && s.Amount == 250.00m);
+    }
 }
