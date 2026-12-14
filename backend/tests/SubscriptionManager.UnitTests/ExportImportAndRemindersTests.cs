@@ -31,7 +31,7 @@ public class ExportImportAndRemindersTests(TestWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task ExportAndImport_RestoresSubscriptionsInAnotherAccount_AndSkipsDuplicates()
+    public async Task ExportAndImport_RestoresAllItemsWithoutDedup_AndPreservesCreatedAt()
     {
         var clientA = await CreateRegisteredClientAsync();
         var clientB = await CreateRegisteredClientAsync();
@@ -50,10 +50,16 @@ public class ExportImportAndRemindersTests(TestWebApplicationFactory factory)
         var exported = await clientA.GetFromJsonAsync<SubscriptionExportDto>("/api/subscriptions/export");
         Assert.NotNull(exported);
         Assert.Equal(2, exported.Subscriptions.Count);
+        Assert.All(exported.Subscriptions, s => Assert.NotNull(s.CreatedAt));
+
+        var historicalCreatedAt = new DateTimeOffset(2026, 10, 15, 8, 0, 0, TimeSpan.FromHours(8));
+        var historicalPayload = exported.Subscriptions
+            .Select(s => s with { CreatedAt = historicalCreatedAt, UpdatedAt = historicalCreatedAt })
+            .ToList();
 
         var importResponse = await clientB.PostAsJsonAsync(
             "/api/subscriptions/import",
-            new ImportSubscriptionsRequest(exported.Subscriptions));
+            new ImportSubscriptionsRequest(historicalPayload));
         Assert.Equal(HttpStatusCode.OK, importResponse.StatusCode);
 
         var importResult = await importResponse.Content.ReadFromJsonAsync<ImportSubscriptionsResultDto>();
@@ -61,23 +67,22 @@ public class ExportImportAndRemindersTests(TestWebApplicationFactory factory)
         Assert.Equal(2, importResult.ImportedCount);
         Assert.Equal(0, importResult.SkippedCount);
 
-        var bList = await clientB.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
-        Assert.NotNull(bList);
-        Assert.Equal(2, bList.Count);
-        Assert.Contains(bList, s => s.Name == "Netflix" && s.Status == "active");
-        Assert.Contains(bList, s => s.Name == "iCloud+" && s.Status == "cancelled" && s.BillingMonth == 6);
+        var reExported = await clientB.GetFromJsonAsync<SubscriptionExportDto>("/api/subscriptions/export");
+        Assert.NotNull(reExported);
+        Assert.Equal(2, reExported.Subscriptions.Count);
+        Assert.All(reExported.Subscriptions, s => Assert.Equal(historicalCreatedAt, s.CreatedAt));
 
         var duplicateImport = await clientB.PostAsJsonAsync(
             "/api/subscriptions/import",
-            new ImportSubscriptionsRequest(exported.Subscriptions));
+            new ImportSubscriptionsRequest(historicalPayload));
         var dupResult = await duplicateImport.Content.ReadFromJsonAsync<ImportSubscriptionsResultDto>();
         Assert.NotNull(dupResult);
-        Assert.Equal(0, dupResult.ImportedCount);
-        Assert.Equal(2, dupResult.SkippedCount);
+        Assert.Equal(2, dupResult.ImportedCount);
+        Assert.Equal(4, dupResult.TotalCount);
     }
 
     [Fact]
-    public async Task Import_InvalidItem_ReturnsBadRequestWithoutPartialInsert()
+    public async Task Import_InvalidItemOrBoundaryStartDate_ReturnsBadRequestWithoutPartialInsert()
     {
         var client = await CreateRegisteredClientAsync();
 
@@ -89,34 +94,54 @@ public class ExportImportAndRemindersTests(TestWebApplicationFactory factory)
         var response = await client.PostAsJsonAsync("/api/subscriptions/import", invalidImport);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
 
-        var list = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
-        Assert.NotNull(list);
-        Assert.Empty(list);
-    }
-
-    [Fact]
-    public async Task Import_NullItemInList_ReturnsBadRequest()
-    {
-        var client = await CreateRegisteredClientAsync();
-
-        var response = await client.PostAsJsonAsync(
+        var nullResponse = await client.PostAsJsonAsync(
             "/api/subscriptions/import",
             new { subscriptions = new object?[] { null } });
+        Assert.Equal(HttpStatusCode.BadRequest, nullResponse.StatusCode);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-    }
+        var minDateResponse = await client.PostAsJsonAsync(
+            "/api/subscriptions/import",
+            new ImportSubscriptionsRequest([
+                new ExportedSubscriptionDto("Netflix", 390m, "TWD", "monthly", 15, null, "影音", "active", 3, new DateOnly(1, 1, 1), null, null)
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, minDateResponse.StatusCode);
 
-    [Fact]
-    public async Task Import_StartDateYear9999_ReturnsBadRequest()
-    {
-        var client = await CreateRegisteredClientAsync();
+        var maxDateResponse = await client.PostAsJsonAsync(
+            "/api/subscriptions/import",
+            new ImportSubscriptionsRequest([
+                new ExportedSubscriptionDto("Netflix", 390m, "TWD", "monthly", 15, null, "影音", "active", 3, new DateOnly(9999, 12, 31), null, null)
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, maxDateResponse.StatusCode);
 
-        var invalidImport = new ImportSubscriptionsRequest([
-            new ExportedSubscriptionDto("Netflix", 390m, "TWD", "monthly", 15, null, "影音", "active", 3, new DateOnly(9999, 12, 31), null, null)
-        ]);
+        var maxCreatedAtResponse = await client.PostAsJsonAsync(
+            "/api/subscriptions/import",
+            new ImportSubscriptionsRequest([
+                new ExportedSubscriptionDto("Netflix", 390m, "TWD", "monthly", 15, null, "影音", "active", 3, new DateOnly(2026, 6, 1), null, null, new DateTimeOffset(9999, 12, 31, 0, 0, 0, TimeSpan.Zero))
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, maxCreatedAtResponse.StatusCode);
 
-        var response = await client.PostAsJsonAsync("/api/subscriptions/import", invalidImport);
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var minCreatedAtResponse = await client.PostAsJsonAsync(
+            "/api/subscriptions/import",
+            new ImportSubscriptionsRequest([
+                new ExportedSubscriptionDto("Netflix", 390m, "TWD", "monthly", 15, null, "影音", "active", 3, new DateOnly(2026, 6, 1), null, null, new DateTimeOffset(1, 1, 1, 0, 0, 0, TimeSpan.Zero))
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, minCreatedAtResponse.StatusCode);
+
+        var badUpdatedAtResponse = await client.PostAsJsonAsync(
+            "/api/subscriptions/import",
+            new ImportSubscriptionsRequest([
+                new ExportedSubscriptionDto("Netflix", 390m, "TWD", "monthly", 15, null, "影音", "active", 3, new DateOnly(2026, 6, 1), null, null, new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(9999, 12, 31, 0, 0, 0, TimeSpan.Zero))
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, badUpdatedAtResponse.StatusCode);
+        var badUpdatedAtBody = await badUpdatedAtResponse.Content.ReadAsStringAsync();
+        Assert.Contains("更新時間", badUpdatedAtBody);
+
+        var updatedBeforeCreatedResponse = await client.PostAsJsonAsync(
+            "/api/subscriptions/import",
+            new ImportSubscriptionsRequest([
+                new ExportedSubscriptionDto("Netflix", 390m, "TWD", "monthly", 15, null, "影音", "active", 3, new DateOnly(2026, 6, 1), null, null, new DateTimeOffset(2026, 6, 2, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero))
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, updatedBeforeCreatedResponse.StatusCode);
 
         var list = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
         Assert.NotNull(list);
@@ -154,14 +179,25 @@ public class ExportImportAndRemindersTests(TestWebApplicationFactory factory)
     }
 
     [Fact]
-    public async Task UpcomingBillingReminderService_CheckAndNotifyAsync_RunsWithoutError()
+    public async Task UpcomingBillingReminderService_RecordsSentAndDoesNotDuplicateSameBillingDate()
     {
+        var client = await CreateRegisteredClientAsync();
+        var today = SubscriptionCalculator.GetTaipeiToday();
+        var dueInOneDay = today.AddDays(1);
+
+        await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest("NotifyOnceApp", 199m, "TWD", "monthly", dueInOneDay.Day, null, "工具", 3, today));
+
         var scopeFactory = factory.Services.GetRequiredService<IServiceScopeFactory>();
         var service = new UpcomingBillingReminderService(
             scopeFactory,
             NullLogger<UpcomingBillingReminderService>.Instance);
 
-        var count = await service.CheckAndNotifyAsync(SubscriptionCalculator.GetTaipeiToday());
-        Assert.True(count >= 0);
+        var firstRun = await service.CheckAndNotifyAsync(today);
+        Assert.True(firstRun >= 1);
+
+        var secondRun = await service.CheckAndNotifyAsync(today);
+        Assert.Equal(0, secondRun);
     }
 }

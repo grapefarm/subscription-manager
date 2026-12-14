@@ -16,10 +16,16 @@ public static class SubscriptionEndpoints
 
     private static readonly DateOnly MinStartDate = new(2000, 1, 1);
     private static readonly DateOnly MaxStartDate = new(2100, 12, 31);
+    private static readonly DateTimeOffset MinCreatedAt = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-    private static string? ValidateStartDate(DateOnly startDate) =>
+    internal static string? ValidateStartDate(DateOnly startDate) =>
         startDate < MinStartDate || startDate > MaxStartDate
             ? "開始日期無效。"
+            : null;
+
+    internal static string? ValidateTimestampRange(DateTimeOffset timestamp, string fieldLabel = "建立時間") =>
+        timestamp < MinCreatedAt || timestamp > DateTimeOffset.UtcNow.AddDays(1)
+            ? $"{fieldLabel}超出有效範圍。"
             : null;
 
     public static void MapSubscriptionEndpoints(this IEndpointRouteBuilder app)
@@ -406,7 +412,9 @@ public static class SubscriptionEndpoints
                     s.RemindBeforeDays,
                     s.StartDate,
                     s.LastUsedDate,
-                    s.Notes))
+                    s.Notes,
+                    s.CreatedAt,
+                    s.UpdatedAt))
                 .ToListAsync(ct);
 
             return Results.Ok(new SubscriptionExportDto(1, DateTimeOffset.UtcNow, items));
@@ -481,10 +489,25 @@ public static class SubscriptionEndpoints
                         return Results.BadRequest(new { message = $"匯入項目「{item.Name}」狀態無效。" });
                 }
 
-                var startDate = item.StartDate == default ? today : item.StartDate;
+                var startDate = item.StartDate ?? today;
                 if (ValidateStartDate(startDate) is { } startDateError)
                 {
                     return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{startDateError}" });
+                }
+
+                if (item.CreatedAt is { } createdAt && ValidateTimestampRange(createdAt, "建立時間") is { } createdAtError)
+                {
+                    return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{createdAtError}" });
+                }
+
+                if (item.UpdatedAt is { } updatedAt && ValidateTimestampRange(updatedAt, "更新時間") is { } updatedAtError)
+                {
+                    return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{updatedAtError}" });
+                }
+
+                if (item.CreatedAt is { } c && item.UpdatedAt is { } u && u < c)
+                {
+                    return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：更新時間不可早於建立時間。" });
                 }
 
                 prepared.Add(new Subscription
@@ -502,55 +525,24 @@ public static class SubscriptionEndpoints
                     StartDate = startDate,
                     LastUsedDate = item.LastUsedDate,
                     Notes = normalizedNotes,
-                    CreatedAt = now,
-                    UpdatedAt = now
+                    CreatedAt = item.CreatedAt ?? now,
+                    UpdatedAt = item.UpdatedAt ?? item.CreatedAt ?? now
                 });
             }
 
-            var existing = await db.Subscriptions
-                .Where(s => s.UserId == userId && !s.IsDeleted)
-                .ToListAsync(ct);
-
-            var existingKeys = existing
-                .Select(s => (
-                    Name: s.Name.Trim().ToLowerInvariant(),
-                    s.Amount,
-                    s.Cycle,
-                    s.BillingDay,
-                    s.Status))
-                .ToHashSet();
-
-            var toInsert = new List<Subscription>();
-            var skipped = 0;
-
-            foreach (var candidate in prepared)
+            if (prepared.Count > 0)
             {
-                var key = (
-                    Name: candidate.Name.ToLowerInvariant(),
-                    candidate.Amount,
-                    candidate.Cycle,
-                    candidate.BillingDay,
-                    candidate.Status);
-
-                if (!existingKeys.Add(key))
-                {
-                    skipped++;
-                    continue;
-                }
-
-                toInsert.Add(candidate);
-            }
-
-            if (toInsert.Count > 0)
-            {
-                db.Subscriptions.AddRange(toInsert);
+                db.Subscriptions.AddRange(prepared);
                 await db.SaveChangesAsync(ct);
             }
 
+            var totalCount = await db.Subscriptions
+                .CountAsync(s => s.UserId == userId && !s.IsDeleted, ct);
+
             return Results.Ok(new ImportSubscriptionsResultDto(
-                toInsert.Count,
-                skipped,
-                existing.Count + toInsert.Count));
+                prepared.Count,
+                0,
+                totalCount));
         });
 
         group.MapGet("/reminders", async (
@@ -601,7 +593,7 @@ public static class SubscriptionEndpoints
         return Guid.TryParse(idClaim, out userId);
     }
 
-    private static string? ValidateRequest(
+    internal static string? ValidateRequest(
         string? name,
         decimal amount,
         string? currencyInput,

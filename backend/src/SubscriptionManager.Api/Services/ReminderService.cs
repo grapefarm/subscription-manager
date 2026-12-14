@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Mail;
 using Microsoft.EntityFrameworkCore;
 using SubscriptionManager.Api.Contracts;
+using SubscriptionManager.Core.Constants;
 using SubscriptionManager.Core.Entities;
 using SubscriptionManager.Core.Services;
 using SubscriptionManager.Infrastructure.Persistence;
@@ -74,6 +75,27 @@ public sealed class UpcomingBillingReminderService(
     IServiceScopeFactory scopeFactory,
     ILogger<UpcomingBillingReminderService> logger) : BackgroundService
 {
+    public static TimeSpan CalculateDelayUntilNextTaipeiNineAm(DateTimeOffset utcNow)
+    {
+        var taipeiOffset = TimeSpan.FromHours(8);
+        var taipeiNow = utcNow.ToOffset(taipeiOffset);
+        var nextNineAm = new DateTimeOffset(
+            taipeiNow.Year,
+            taipeiNow.Month,
+            taipeiNow.Day,
+            9,
+            0,
+            0,
+            taipeiOffset);
+
+        if (taipeiNow >= nextNineAm)
+        {
+            nextNineAm = nextNineAm.AddDays(1);
+        }
+
+        return nextNineAm - taipeiNow;
+    }
+
     public async Task<int> CheckAndNotifyAsync(DateOnly today, CancellationToken cancellationToken = default)
     {
         using var scope = scopeFactory.CreateScope();
@@ -88,11 +110,22 @@ public sealed class UpcomingBillingReminderService(
             .Where(u => u.Email != null)
             .ToDictionaryAsync(u => u.Id, u => u.Email!, cancellationToken);
 
+        var alreadySentKeys = (await db.ReminderLogs
+                .Select(l => new { l.SubscriptionId, l.BillingDate })
+                .ToListAsync(cancellationToken))
+            .Select(l => (l.SubscriptionId, l.BillingDate))
+            .ToHashSet();
+
         var notificationsSent = 0;
 
         foreach (var group in activeSubs.GroupBy(s => s.UserId))
         {
             if (!usersById.TryGetValue(group.Key, out var email))
+            {
+                continue;
+            }
+
+            if (string.Equals(email, DemoAccountDefaults.Email, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -112,21 +145,40 @@ public sealed class UpcomingBillingReminderService(
                         daysUntil,
                         s.RemindBeforeDays);
                 })
-                .Where(r => r.DaysUntilBilling >= 0 && r.DaysUntilBilling <= r.RemindBeforeDays)
+                .Where(r => r.DaysUntilBilling >= 0
+                    && r.DaysUntilBilling <= r.RemindBeforeDays
+                    && !alreadySentKeys.Contains((r.Id, r.NextBillingDate)))
                 .OrderBy(r => r.DaysUntilBilling)
                 .ToList();
 
-            if (dueSoon.Count > 0)
+            if (dueSoon.Count == 0)
             {
-                try
+                continue;
+            }
+
+            try
+            {
+                await notifier.NotifyAsync(email, dueSoon, cancellationToken);
+
+                var now = DateTimeOffset.UtcNow;
+                foreach (var item in dueSoon)
                 {
-                    await notifier.NotifyAsync(email, dueSoon, cancellationToken);
-                    notificationsSent++;
+                    db.ReminderLogs.Add(new ReminderLog
+                    {
+                        UserId = group.Key,
+                        SubscriptionId = item.Id,
+                        BillingDate = item.NextBillingDate,
+                        SentAt = now
+                    });
+                    alreadySentKeys.Add((item.Id, item.NextBillingDate));
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    logger.LogError(ex, "Failed to send billing reminder for user {UserId}.", group.Key);
-                }
+
+                await db.SaveChangesAsync(cancellationToken);
+                notificationsSent++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogError(ex, "Failed to send billing reminder for user {UserId}.", group.Key);
             }
         }
 
@@ -135,18 +187,28 @@ public sealed class UpcomingBillingReminderService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        try
+        {
+            await CheckAndNotifyAsync(SubscriptionCalculator.GetTaipeiToday(), stoppingToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Error during startup billing reminder check.");
+        }
+
         while (!stoppingToken.IsCancellationRequested)
         {
+            var delay = CalculateDelayUntilNextTaipeiNineAm(DateTimeOffset.UtcNow);
+            await Task.Delay(delay, stoppingToken);
+
             try
             {
                 await CheckAndNotifyAsync(SubscriptionCalculator.GetTaipeiToday(), stoppingToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                logger.LogError(ex, "Error checking upcoming billing reminders.");
+                logger.LogError(ex, "Error checking scheduled 09:00 Asia/Taipei billing reminders.");
             }
-
-            await Task.Delay(TimeSpan.FromHours(24), stoppingToken);
         }
     }
 }

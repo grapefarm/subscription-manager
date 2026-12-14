@@ -269,6 +269,7 @@ authGroup.MapGet("/me", (ClaimsPrincipal principal) =>
 }).RequireAuthorization();
 
 app.MapSubscriptionEndpoints();
+app.MapReceiptEndpoints();
 
 app.Run();
 

@@ -30,9 +30,11 @@ export interface ExportedSubscription {
   category: string;
   status: 'active' | 'cancelled';
   remindBeforeDays: number;
-  startDate: string;
+  startDate: string | null;
   lastUsedDate: string | null;
   notes: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }
 
 export interface SubscriptionExportPayload {

@@ -11,6 +11,8 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
 {
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<ParsedReceipt> ParsedReceipts => Set<ParsedReceipt>();
+    public DbSet<ReminderLog> ReminderLogs => Set<ReminderLog>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -38,5 +40,60 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
             entity.HasIndex(t => t.TokenHash).IsUnique();
             entity.HasIndex(t => t.UserId);
         });
+
+        builder.Entity<ParsedReceipt>(entity =>
+        {
+            entity.ToTable("parsed_receipts", t =>
+            {
+                t.HasCheckConstraint("CK_parsed_receipts_cycle", "cycle IN ('monthly','quarterly','yearly')");
+                t.HasCheckConstraint("CK_parsed_receipts_status", "status IN ('pending','confirmed','dismissed')");
+            });
+            entity.HasKey(r => r.Id);
+            entity.Property(r => r.Id).HasColumnName("id");
+            entity.Property(r => r.UserId).HasColumnName("user_id");
+            entity.Property(r => r.Provider).HasColumnName("provider").HasMaxLength(32).IsRequired();
+            entity.Property(r => r.ItemName).HasColumnName("item_name").HasMaxLength(120).IsRequired();
+            entity.Property(r => r.Amount).HasColumnName("amount").HasPrecision(18, 2);
+            entity.Property(r => r.Currency).HasColumnName("currency").HasMaxLength(8).IsRequired();
+            entity.Property(r => r.BillingDate).HasColumnName("billing_date");
+            entity.Property(r => r.NextBillingDate).HasColumnName("next_billing_date");
+            entity.Property(r => r.GmailMessageId).HasColumnName("gmail_message_id").HasMaxLength(128).IsRequired();
+            entity.Property(r => r.RawSnippet).HasColumnName("raw_snippet").HasMaxLength(500).IsRequired();
+            entity.Property(r => r.Cycle)
+                .HasColumnName("cycle")
+                .HasConversion(
+                    v => v.ToString().ToLowerInvariant(),
+                    v => ParseCycleSafe(v))
+                .HasMaxLength(20)
+                .IsRequired();
+            entity.Property(r => r.Category).HasColumnName("category").HasMaxLength(32).IsRequired();
+            entity.Property(r => r.Status)
+                .HasColumnName("status")
+                .HasConversion(
+                    v => v.ToString().ToLowerInvariant(),
+                    v => ParseStatusSafe(v))
+                .HasMaxLength(20)
+                .IsRequired();
+            entity.Property(r => r.CreatedAt).HasColumnName("created_at");
+            entity.HasIndex(r => new { r.UserId, r.Status });
+            entity.HasIndex(r => new { r.UserId, r.GmailMessageId, r.ItemName }).IsUnique();
+        });
+
+        builder.Entity<ReminderLog>(entity =>
+        {
+            entity.HasKey(l => l.Id);
+            entity.HasIndex(l => new { l.SubscriptionId, l.BillingDate }).IsUnique();
+            entity.HasIndex(l => l.UserId);
+        });
     }
+
+    private static SubscriptionCycle ParseCycleSafe(string value) =>
+        Enum.TryParse<SubscriptionCycle>(value, true, out var parsed) && Enum.IsDefined(parsed)
+            ? parsed
+            : SubscriptionCycle.Monthly;
+
+    private static ParsedReceiptStatus ParseStatusSafe(string value) =>
+        Enum.TryParse<ParsedReceiptStatus>(value, true, out var parsed) && Enum.IsDefined(parsed)
+            ? parsed
+            : ParsedReceiptStatus.Unknown;
 }
