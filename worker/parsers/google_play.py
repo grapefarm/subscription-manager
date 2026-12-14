@@ -58,7 +58,7 @@ def _normalize_item_name(raw_name: str) -> str:
     return cleaned[:120] or "Google Play"
 
 
-_BLOCK_BREAK_TAG_RE = re.compile(r"</?(?:p|div|br|li|tr|td|th|h[1-6])\b[^>]*>", re.IGNORECASE)
+_BLOCK_BREAK_TAG_RE = re.compile(r"</?(?:p|div|br|span|li|tr|td|th|h[1-6])\b[^>]*>", re.IGNORECASE)
 _ANY_TAG_RE = re.compile(r"<[^>]+>")
 _PARENS_RE = re.compile(r"\([^)]*\)|（[^）]*）")
 _AMOUNT_LABEL_ONLY_RE = re.compile(
@@ -108,18 +108,38 @@ def _infer_item_name_from_text(clean_subject: str, clean_body: str, raw_body: st
     if amt_match:
         before_amount = segmented[: amt_match.start()]
         before_no_gpa = re.sub(r"(?:order|訂單)\s*GPA\.[0-9A-Za-z.-]+", "\n", before_amount, flags=re.IGNORECASE)
-        before_no_parens = _PARENS_RE.sub(" ", before_no_gpa)
-        segments = [
+        paren_contents: list[str] = []
+
+        def _stash_paren(m: re.Match[str]) -> str:
+            idx = len(paren_contents)
+            paren_contents.append(m.group(0))
+            return f" \x00P{idx}\x00 "
+
+        before_masked = _PARENS_RE.sub(_stash_paren, before_no_gpa)
+        placeholder_re = re.compile(r"\x00P(\d+)\x00")
+        raw_segments = [
             s.strip(" .:-")
-            for s in re.split(r"[\r\n!?。！？]+|\.(?!\d)", before_no_parens)
+            for s in re.split(r"[\r\n!?。！？]+|\.(?!\d)", before_masked)
         ]
-        non_empty = [s for s in segments if s]
-        while non_empty and _AMOUNT_LABEL_ONLY_RE.match(non_empty[-1]):
-            non_empty.pop()
-        if non_empty:
-            canonical = _canonical_in_segment(non_empty[-1])
-            if canonical is not None:
-                return canonical
+        raw_non_empty = [
+            s for s in raw_segments
+            if placeholder_re.sub(" ", s).strip(" .:-") or placeholder_re.search(s)
+        ]
+        while raw_non_empty and _AMOUNT_LABEL_ONLY_RE.match(
+            placeholder_re.sub(" ", raw_non_empty[-1]).strip(" .:-")
+        ):
+            raw_non_empty.pop()
+        if raw_non_empty:
+            last_raw = raw_non_empty[-1]
+            last_no_parens = placeholder_re.sub(" ", last_raw).strip(" .:-")
+            if last_no_parens:
+                canonical = _canonical_in_segment(last_no_parens)
+                if canonical is not None:
+                    return canonical
+            for idx_str in placeholder_re.findall(last_raw):
+                paren_canonical = _canonical_in_segment(paren_contents[int(idx_str)].strip("()（） "))
+                if paren_canonical is not None:
+                    return paren_canonical
 
         # Fallback 1: check same-line text immediately after the first amount
         after_same_line = segmented[amt_match.end():].split("\n", 1)[0]

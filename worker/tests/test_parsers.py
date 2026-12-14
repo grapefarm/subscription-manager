@@ -983,6 +983,30 @@ def test_google_play_unlabeled_ignores_leading_ads_and_greetings_before_amount()
         assert records[0].amount == expected_amt
 
 
+def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> None:
+    parens_only = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Google Play 訂閱（YouTube TV）NT$2,500，扣款日：2026-12-16",
+        gmail_message_id="msg-gp-parens-only-tv",
+    )
+    assert len(parens_only) == 1
+    assert parens_only[0].item_name == "YouTube TV"
+    assert parens_only[0].category == "影音"
+    assert parens_only[0].amount == Decimal("2500.00")
+
+    span_ad = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="<span>Try YouTube TV</span> <span>YouTube Premium NT$199</span><p>Billing date: 2026-12-16</p>",
+        gmail_message_id="msg-gp-span-block-ad",
+    )
+    assert len(span_ad) == 1
+    assert span_ad[0].item_name == "YouTube"
+    assert span_ad[0].category == "影音"
+    assert span_ad[0].amount == Decimal("199.00")
+
+
 def test_google_play_unlabeled_skips_amount_labels_and_splits_colon_dash_question_ads() -> None:
     amount_label_cases = [
         ("YouTube TV\nPrice: NT$2,500\nBilling date: 2026-12-16", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-lbl-nl-price"),
@@ -1003,6 +1027,30 @@ def test_google_play_unlabeled_skips_amount_labels_and_splits_colon_dash_questio
         assert records[0].item_name == expected_name
         assert records[0].category == expected_cat
         assert records[0].amount == expected_amt
+
+
+def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> None:
+    parens_only = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Google Play 訂閱（YouTube TV）NT$2,500，扣款日：2026-12-16",
+        gmail_message_id="msg-gp-parens-only-tv",
+    )
+    assert len(parens_only) == 1
+    assert parens_only[0].item_name == "YouTube TV"
+    assert parens_only[0].category == "影音"
+    assert parens_only[0].amount == Decimal("2500.00")
+
+    span_ad = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="<span>Try YouTube TV</span> <span>YouTube Premium NT$199</span><p>Billing date: 2026-12-16</p>",
+        gmail_message_id="msg-gp-span-block-ad",
+    )
+    assert len(span_ad) == 1
+    assert span_ad[0].item_name == "YouTube"
+    assert span_ad[0].category == "影音"
+    assert span_ad[0].amount == Decimal("199.00")
 
     non_period_ad_cases = [
         ("Try YouTube TV: YouTube Premium NT$199. Billing date: 2026-12-16.", "msg-gp-ad-colon"),
@@ -1076,3 +1124,27 @@ def test_google_play_unlabeled_diverse_modifiers_parens_and_amount_first_fallbac
         assert records[0].item_name == expected_name
         assert records[0].category == expected_cat
         assert records[0].amount == expected_amt
+
+
+def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> None:
+    parens_only = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Google Play 訂閱（YouTube TV）NT$2,500，扣款日：2026-12-16",
+        gmail_message_id="msg-gp-parens-only-tv",
+    )
+    assert len(parens_only) == 1
+    assert parens_only[0].item_name == "YouTube TV"
+    assert parens_only[0].category == "影音"
+    assert parens_only[0].amount == Decimal("2500.00")
+
+    span_ad = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="<span>Try YouTube TV</span> <span>YouTube Premium NT$199</span><p>Billing date: 2026-12-16</p>",
+        gmail_message_id="msg-gp-span-block-ad",
+    )
+    assert len(span_ad) == 1
+    assert span_ad[0].item_name == "YouTube"
+    assert span_ad[0].category == "影音"
+    assert span_ad[0].amount == Decimal("199.00")
