@@ -611,4 +611,104 @@ public class ReceiptWorkflowTests(TestWebApplicationFactory factory)
         Assert.Contains(subs, s => s.Name == "Apple Music" && s.Amount == 165.00m);
         Assert.Contains(subs, s => s.Name == "Apple TV" && s.Amount == 250.00m);
     }
+
+    [Fact]
+    public async Task ConfirmReceipt_StripsCycleSuffix_WhenDemoICloudPlusReceivesYearlyReceipt()
+    {
+        var client = factory.CreateClient();
+        var demoAuthRes = await client.PostAsync("/api/auth/demo", null);
+        var auth = await demoAuthRes.Content.ReadFromJsonAsync<AuthResponse>();
+        Assert.NotNull(auth);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+
+        var profile = await client.GetFromJsonAsync<AuthUserDto>("/api/auth/me");
+        Assert.NotNull(profile);
+
+        var icloudReceiptId = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.ParsedReceipts.Add(new ParsedReceipt
+            {
+                Id = icloudReceiptId,
+                UserId = profile.Id,
+                Provider = "apple",
+                ItemName = "iCloud+ 年繳",
+                Amount = 900.00m,
+                Currency = "TWD",
+                BillingDate = new DateOnly(2026, 12, 10),
+                GmailMessageId = $"msg-icloud-yr-{Guid.NewGuid():N}",
+                RawSnippet = "iCloud+ 年繳 NT$900",
+                Cycle = SubscriptionCycle.Yearly,
+                Status = ParsedReceiptStatus.Pending,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var confirmRes = await client.PostAsJsonAsync($"/api/receipts/{icloudReceiptId}/confirm", new ConfirmReceiptRequest());
+        Assert.Equal(HttpStatusCode.OK, confirmRes.StatusCode);
+        var body = await confirmRes.Content.ReadFromJsonAsync<ConfirmReceiptResponse>();
+        Assert.NotNull(body);
+        Assert.True(body.MergedWithExisting);
+        Assert.Equal("iCloud+", body.Subscription.Name);
+        Assert.Equal(900.00m, body.Subscription.Amount);
+
+        var subs = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(subs);
+        Assert.Single(subs, s => s.Name == "iCloud+");
+    }
+
+    [Fact]
+    public async Task GetReceipts_InfersCategoryFromServiceNameBeforeProvider_WhenCategoryIsNull()
+    {
+        var client = await CreateRegisteredClientAsync();
+        var profile = await client.GetFromJsonAsync<AuthUserDto>("/api/auth/me");
+        Assert.NotNull(profile);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.ParsedReceipts.AddRange(
+                new ParsedReceipt
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = profile.Id,
+                    Provider = "google_play",
+                    ItemName = "YouTube",
+                    Amount = 199.00m,
+                    Currency = "TWD",
+                    BillingDate = new DateOnly(2026, 12, 15),
+                    GmailMessageId = $"msg-gp-yt-{Guid.NewGuid():N}",
+                    RawSnippet = "YouTube NT$199",
+                    Cycle = SubscriptionCycle.Monthly,
+                    Category = null,
+                    Status = ParsedReceiptStatus.Pending,
+                    CreatedAt = DateTimeOffset.UtcNow
+                },
+                new ParsedReceipt
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = profile.Id,
+                    Provider = "apple",
+                    ItemName = "Spotify",
+                    Amount = 149.00m,
+                    Currency = "TWD",
+                    BillingDate = new DateOnly(2026, 12, 20),
+                    GmailMessageId = $"msg-apple-sp-{Guid.NewGuid():N}",
+                    RawSnippet = "Spotify NT$149",
+                    Cycle = SubscriptionCycle.Monthly,
+                    Category = null,
+                    Status = ParsedReceiptStatus.Pending,
+                    CreatedAt = DateTimeOffset.UtcNow
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var pending = await client.GetFromJsonAsync<List<ParsedReceiptDto>>("/api/receipts?status=pending");
+        Assert.NotNull(pending);
+        Assert.Equal(2, pending.Count);
+        Assert.Equal("影音", pending.Single(r => r.ItemName == "YouTube").Category);
+        Assert.Equal("音樂", pending.Single(r => r.ItemName == "Spotify").Category);
+    }
 }

@@ -16,6 +16,21 @@ _YOUTUBE_KEYWORDS = re.compile(
     r"(youtube|收據|扣款|帳單|membership|receipt|invoice|請求書|お支払い|領収書)",
     re.IGNORECASE,
 )
+_ITEM_LINE_RE = re.compile(
+    r"(?:item|品項|項目|訂閱項目|subscription|plan|方案)\s*[:：]\s*([^\n\r]+)",
+    re.IGNORECASE,
+)
+
+
+def _is_youtube_music_receipt(clean_subject: str, clean_body: str) -> bool:
+    candidates = [clean_subject]
+    candidates.extend(m.group(1) for m in _ITEM_LINE_RE.finditer(clean_body))
+    for text in candidates:
+        if re.search(r"youtube\s+music", text, re.IGNORECASE) and not re.search(
+            r"premium", text, re.IGNORECASE
+        ):
+            return True
+    return False
 
 
 def parse_youtube_email(
@@ -45,7 +60,7 @@ def parse_youtube_email(
     if billing_dt is None:
         return []
 
-    is_music = bool(re.search(r"youtube\s+music", combined, re.IGNORECASE))
+    is_music = _is_youtube_music_receipt(clean_subject, clean_body)
     item_name = "YouTube Music" if is_music else "YouTube"
     category = "音樂" if is_music else "影音"
     cycle = extract_cycle(combined, default="monthly")

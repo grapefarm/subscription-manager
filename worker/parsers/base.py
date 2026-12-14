@@ -109,6 +109,67 @@ def html_to_text(raw: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+class _TableRowHTMLParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.rows: list[str] = []
+        self._in_row = False
+        self._current_row: list[str] = []
+        self._ignored_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        lower = tag.lower()
+        if lower in _IGNORED_TAGS:
+            self._ignored_depth += 1
+            return
+        if self._ignored_depth > 0:
+            return
+        if lower == "tr":
+            self._in_row = True
+            self._current_row = []
+        elif self._in_row and lower in {"td", "th", "br", "div", "p"}:
+            self._current_row.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        lower = tag.lower()
+        if lower in _IGNORED_TAGS:
+            if self._ignored_depth > 0:
+                self._ignored_depth -= 1
+            return
+        if self._ignored_depth > 0:
+            return
+        if lower == "tr" and self._in_row:
+            row_text = re.sub(r"\s+", " ", html.unescape("".join(self._current_row))).strip()
+            if row_text:
+                self.rows.append(row_text)
+            self._in_row = False
+            self._current_row = []
+        elif self._in_row and lower in {"td", "th", "div", "p"}:
+            self._current_row.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if self._ignored_depth == 0 and self._in_row:
+            self._current_row.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        if self._ignored_depth == 0 and self._in_row:
+            self._current_row.append(html.unescape(f"&{name};"))
+
+    def handle_charref(self, name: str) -> None:
+        if self._ignored_depth == 0 and self._in_row:
+            self._current_row.append(html.unescape(f"&#{name};"))
+
+
+def extract_html_table_rows(raw: str) -> list[str]:
+    """Extract normalized plain-text lines from HTML <tr> table rows using stdlib html.parser."""
+    if not raw or "<tr" not in raw.lower():
+        return []
+    parser = _TableRowHTMLParser()
+    parser.feed(raw)
+    parser.close()
+    return parser.rows
+
+
 @dataclass(frozen=True, slots=True)
 class ParsedReceiptRecord:
     """Normalized receipt record targeting the shared parsed_receipts table."""
@@ -300,3 +361,68 @@ def build_snippet(subject: str, body: str, limit: int = 500) -> str:
     combined = f"{clean_subject} — {clean_body}".strip(" —")
     collapsed = re.sub(r"\s+", " ", combined).strip()
     return collapsed[:limit]
+
+
+def infer_category_by_service(item_name: str, provider: str) -> str | None:
+    """Infer subscription category from service name first, falling back to provider."""
+    lower = item_name.strip().lower()
+    if any(k in lower for k in ("youtube music", "spotify", "apple music")):
+        return "音樂"
+    if any(k in lower for k in ("netflix", "youtube", "apple tv", "disney")):
+        return "影音"
+    if any(k in lower for k in ("icloud", "google one", "dropbox")):
+        return "雲端"
+    if any(k in lower for k in ("chatgpt", "notion", "github", "microsoft 365")):
+        return "工具"
+    if any(k in lower for k in ("arcade", "xbox", "playstation", "nintendo")):
+        return "遊戲"
+
+    prov = provider.strip().lower()
+    if prov in ("netflix", "youtube"):
+        return "影音"
+    if prov == "spotify":
+        return "音樂"
+    return None
+
+
+def merge_same_item_records(
+    records: list[ParsedReceiptRecord],
+    detail_lines_by_key: dict[str, list[str]] | None = None,
+) -> list[ParsedReceiptRecord]:
+    """Merge records with the same normalized item_name in one receipt by summing amounts."""
+    grouped: dict[str, list[ParsedReceiptRecord]] = {}
+    for rec in records:
+        grouped.setdefault(rec.item_name.lower(), []).append(rec)
+
+    merged: list[ParsedReceiptRecord] = []
+    for key, group in grouped.items():
+        if len(group) == 1:
+            merged.append(group[0])
+            continue
+
+        first = group[0]
+        total_amount = sum((r.amount for r in group), Decimal("0.00"))
+        if total_amount > MAX_AMOUNT:
+            continue
+
+        details = (detail_lines_by_key or {}).get(key)
+        snippet = " | ".join(details)[:500] if details else first.raw_snippet
+        try:
+            merged.append(
+                ParsedReceiptRecord(
+                    provider=first.provider,
+                    item_name=first.item_name,
+                    amount=total_amount,
+                    currency=first.currency,
+                    billing_date=first.billing_date,
+                    next_billing_date=first.next_billing_date,
+                    gmail_message_id=first.gmail_message_id,
+                    raw_snippet=snippet,
+                    cycle=first.cycle,
+                    category=first.category,
+                    status="pending",
+                )
+            )
+        except ValueError:
+            continue
+    return merged

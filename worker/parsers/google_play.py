@@ -5,12 +5,16 @@ import re
 
 from .base import (
     ParsedReceiptRecord,
+    _CURRENCY_TOKEN,
     _match_currency_amount,
     build_snippet,
     extract_amount_and_currency,
     extract_billing_dates,
     extract_cycle,
+    extract_html_table_rows,
     html_to_text,
+    infer_category_by_service,
+    merge_same_item_records,
 )
 
 _GOOGLE_PLAY_KEYWORDS = re.compile(
@@ -20,13 +24,20 @@ _GOOGLE_PLAY_KEYWORDS = re.compile(
 
 _LINE_ITEM_RE = re.compile(
     r"(?:item|品項|項目|商品|subscription|訂閱)\s*[:：]\s*([^\n\r|]+?)\s+"
-    r"((?:NT\$|TWD|US\$|USD|JPY|EUR|¥|￥|\$|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?)",
+    rf"({_CURRENCY_TOKEN})",
+    re.IGNORECASE,
+)
+
+_SKIP_ROW_RE = re.compile(
+    r"^(?:subtotal|tax|total|grand\s+total|discount|billing\s+date|next\s+billing\s+date|order|"
+    r"小計|稅金|總計|總金額|合計|折扣|扣款日|下次扣款日|訂單)",
     re.IGNORECASE,
 )
 
 _PLAN_STRIP_RE = re.compile(
-    r"(?:\s+(?:premium|standard|basic|family|duo|student|individual|plus|pro|plan)"
-    r"|(?:個人|家庭|雙人|學生|高級|標準|基本)?方案)\s*$",
+    r"(?:\s*(?:\d+\s*(?:gb|tb)|premium|standard|basic|family|duo|student|individual|"
+    r"plus|pro|plan|annual|yearly|monthly|quarterly|"
+    r"(?:個人|家庭|雙人|學生|高級|標準|基本)?方案|年繳|年額|月繳|季繳))\s*$",
     re.IGNORECASE,
 )
 
@@ -43,7 +54,7 @@ def _normalize_item_name(raw_name: str) -> str:
 
 def _infer_item_name_from_text(combined: str) -> str:
     lower = combined.lower()
-    if "youtube music" in lower:
+    if "youtube music" in lower and "premium" not in lower:
         return "YouTube Music"
     if "youtube" in lower:
         return "YouTube"
@@ -54,6 +65,23 @@ def _infer_item_name_from_text(combined: str) -> str:
     if "chatgpt" in lower:
         return "ChatGPT"
     return "Google Play"
+
+
+def _extract_table_item_candidates(raw_body: str) -> list[tuple[str, str, str]]:
+    """Return list of (raw_item_name, amount_text, full_row_text) from HTML <tr> rows."""
+    candidates: list[tuple[str, str, str]] = []
+    amount_re = re.compile(rf"({_CURRENCY_TOKEN})", re.IGNORECASE)
+    for row in extract_html_table_rows(raw_body):
+        if _SKIP_ROW_RE.search(row.strip()):
+            continue
+        amt_match = amount_re.search(row)
+        if not amt_match:
+            continue
+        raw_name = row[: amt_match.start()].strip(" -:|")
+        if not raw_name or _SKIP_ROW_RE.search(raw_name):
+            continue
+        candidates.append((raw_name, amt_match.group(1), row))
+    return candidates
 
 
 def parse_google_play_email(
@@ -83,22 +111,26 @@ def parse_google_play_email(
     cycle = extract_cycle(combined, default="monthly")
     msg_id = gmail_message_id.strip()
 
-    line_matches = list(_LINE_ITEM_RE.finditer(clean_body))
-    if line_matches:
+    item_tuples: list[tuple[str, str, str]] = []
+    for match in _LINE_ITEM_RE.finditer(clean_body):
+        raw_item = match.group(1)
+        if not _SKIP_ROW_RE.search(raw_item.strip()):
+            item_tuples.append((raw_item, match.group(2), match.group(0)))
+
+    if not item_tuples:
+        item_tuples = _extract_table_item_candidates(body)
+
+    if item_tuples:
         records: list[ParsedReceiptRecord] = []
-        seen_names: set[str] = set()
-        for match in line_matches:
-            raw_item = match.group(1)
-            if re.search(r"^(?:subtotal|tax|total|小計|稅金|總計|合計)$", raw_item.strip(), re.IGNORECASE):
-                continue
-            amt_cur = _match_currency_amount(match.group(2))
+        details_by_key: dict[str, list[str]] = {}
+        for raw_item, amount_text, full_text in item_tuples:
+            amt_cur = _match_currency_amount(amount_text)
             if amt_cur is None:
                 continue
             item_name = _normalize_item_name(raw_item)
-            if item_name.lower() in seen_names:
-                continue
-            seen_names.add(item_name.lower())
             amount, currency = amt_cur
+            category = infer_category_by_service(item_name, "google_play")
+            details_by_key.setdefault(item_name.lower(), []).append(full_text.strip())
             try:
                 records.append(
                     ParsedReceiptRecord(
@@ -110,15 +142,15 @@ def parse_google_play_email(
                         next_billing_date=next_billing_dt,
                         gmail_message_id=msg_id,
                         raw_snippet=snippet,
-                        cycle=extract_cycle(match.group(0), default=cycle),
-                        category=None,
+                        cycle=extract_cycle(full_text, default=cycle),
+                        category=category,
                         status="pending",
                     )
                 )
             except ValueError:
                 continue
         if records:
-            return records
+            return merge_same_item_records(records, details_by_key)
 
     amount_currency = extract_amount_and_currency(combined)
     if amount_currency is None:
@@ -126,6 +158,7 @@ def parse_google_play_email(
 
     amount, currency = amount_currency
     item_name = _infer_item_name_from_text(combined)
+    category = infer_category_by_service(item_name, "google_play")
     try:
         return [
             ParsedReceiptRecord(
@@ -138,7 +171,7 @@ def parse_google_play_email(
                 gmail_message_id=msg_id,
                 raw_snippet=snippet,
                 cycle=cycle,
-                category=None,
+                category=category,
                 status="pending",
             )
         ]

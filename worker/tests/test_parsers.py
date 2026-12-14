@@ -469,7 +469,7 @@ def test_parse_google_play_and_cross_provider_dedup() -> None:
     assert gp[0].provider == "google_play"
     assert gp[0].item_name == "YouTube"
     assert gp[0].amount == Decimal("199.00")
-    assert gp[0].category is None
+    assert gp[0].category == "影音"
 
     deduped = process_messages(
         [
@@ -504,7 +504,7 @@ def test_parse_apple_total_priority_and_multi_item_split() -> None:
     assert subtotal_vs_total[0].provider == "apple"
     assert subtotal_vs_total[0].item_name == "Apple TV"
     assert subtotal_vs_total[0].amount == Decimal("10.99")
-    assert subtotal_vs_total[0].category is None
+    assert subtotal_vs_total[0].category == "影音"
 
     multi = parse_email_by_sender(
         sender="no_reply@email.apple.com",
@@ -553,3 +553,107 @@ def test_db_rejects_oversized_currency_and_gmail_message_id_without_truncating()
     )
     with pytest.raises(ValueError):
         build_insert_params(uuid4(), oversized_id)
+
+
+def test_google_play_and_apple_strip_storage_and_cycle_suffixes() -> None:
+    gp = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.9999-0001. Item: Google One 2 TB NT$330. Billing date: 2026-12-15.",
+        gmail_message_id="msg-gp-g1-2tb",
+    )
+    assert len(gp) == 1
+    assert gp[0].item_name == "Google One"
+    assert gp[0].category == "雲端"
+
+    apple_yearly = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body="Billing date: 2026-12-10. Item: iCloud+ 年繳 NT$900.",
+        gmail_message_id="msg-apple-icloud-yr",
+    )
+    assert len(apple_yearly) == 1
+    assert apple_yearly[0].item_name == "iCloud+"
+    assert apple_yearly[0].cycle == "yearly"
+    assert apple_yearly[0].category == "雲端"
+
+
+def test_youtube_premium_family_with_music_promo_stays_youtube_video() -> None:
+    records = parse_email_by_sender(
+        sender="YouTube <noreply@youtube.com>",
+        subject="Your YouTube Premium Family receipt",
+        body=(
+            "Billing date: 2026-12-15. Total: NT$479. "
+            "Enjoy ad-free YouTube and try YouTube Music with your family membership!"
+        ),
+        gmail_message_id="msg-yt-prem-family",
+    )
+    assert len(records) == 1
+    assert records[0].item_name == "YouTube"
+    assert records[0].category == "影音"
+
+
+def test_apple_html_table_without_item_labels_splits_rows_and_skips_totals() -> None:
+    html_table_email = """
+    <html><body>
+      <table>
+        <tr><th>Description</th><th>Price</th></tr>
+        <tr><td>iCloud+ 年繳</td><td>NT$900</td></tr>
+        <tr><td>Apple Music</td><td>NT$165</td></tr>
+        <tr><td>Subtotal</td><td>NT$1,065</td></tr>
+        <tr><td>Total</td><td>NT$1,065</td></tr>
+      </table>
+      <p>Billing date: 2026-12-10</p>
+    </body></html>
+    """
+    records = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=html_table_email,
+        gmail_message_id="msg-apple-table-no-label",
+    )
+    assert len(records) == 2
+    assert records[0].item_name == "iCloud+"
+    assert records[0].amount == Decimal("900.00")
+    assert records[0].cycle == "yearly"
+    assert records[0].category == "雲端"
+    assert records[1].item_name == "Apple Music"
+    assert records[1].amount == Decimal("165.00")
+    assert records[1].cycle == "monthly"
+    assert records[1].category == "音樂"
+
+
+def test_same_normalized_item_in_one_email_sums_amounts_and_keeps_details() -> None:
+    html_same_items = """
+    <html><body>
+      <table>
+        <tr><td>iCloud+ 50GB</td><td>NT$30</td></tr>
+        <tr><td>iCloud+ 200GB</td><td>NT$90</td></tr>
+      </table>
+      <p>Billing date: 2026-12-10</p>
+    </body></html>
+    """
+    records = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=html_same_items,
+        gmail_message_id="msg-apple-icloud-sum",
+    )
+    assert len(records) == 1
+    assert records[0].item_name == "iCloud+"
+    assert records[0].amount == Decimal("120.00")
+    assert "50GB" in records[0].raw_snippet
+    assert "200GB" in records[0].raw_snippet
+
+
+def test_google_play_spotify_category_follows_service() -> None:
+    gp_spotify = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.5555-6666. Item: Spotify Premium NT$149. Billing date: 2026-12-20.",
+        gmail_message_id="msg-gp-spotify",
+    )
+    assert len(gp_spotify) == 1
+    assert gp_spotify[0].provider == "google_play"
+    assert gp_spotify[0].item_name == "Spotify"
+    assert gp_spotify[0].category == "音樂"
