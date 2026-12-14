@@ -94,6 +94,8 @@ builder.Services
 
 builder.Services.AddAuthorization();
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddScoped<IReminderNotifier, LoggingReminderNotifier>();
+builder.Services.AddHostedService<UpcomingBillingReminderService>();
 
 var app = builder.Build();
 

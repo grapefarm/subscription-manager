@@ -69,3 +69,39 @@ public sealed record SubscriptionDetailDto(
     decimal YearlySavings,
     decimal EstimatedTotalPaid,
     int? DaysSinceLastUsed);
+
+public sealed record ExportedSubscriptionDto(
+    string Name,
+    decimal Amount,
+    string Currency,
+    string Cycle,
+    int BillingDay,
+    int? BillingMonth,
+    string Category,
+    string Status,
+    int RemindBeforeDays,
+    DateOnly StartDate,
+    DateOnly? LastUsedDate,
+    string? Notes);
+
+public sealed record SubscriptionExportDto(
+    int Version,
+    DateTimeOffset ExportedAt,
+    IReadOnlyList<ExportedSubscriptionDto> Subscriptions);
+
+public sealed record ImportSubscriptionsRequest(
+    IReadOnlyList<ExportedSubscriptionDto> Subscriptions);
+
+public sealed record ImportSubscriptionsResultDto(
+    int ImportedCount,
+    int SkippedCount,
+    int TotalCount);
+
+public sealed record ReminderItemDto(
+    Guid Id,
+    string Name,
+    decimal Amount,
+    string Currency,
+    DateOnly NextBillingDate,
+    int DaysUntilBilling,
+    int RemindBeforeDays);
