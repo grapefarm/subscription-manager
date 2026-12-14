@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Iterable, Sequence
+from uuid import UUID, uuid4
+
+import psycopg
+
+from parsers.base import ParsedReceiptRecord, VALID_CYCLES
+
+INSERT_PENDING_RECEIPT_SQL = """
+INSERT INTO parsed_receipts (
+    id,
+    user_id,
+    provider,
+    item_name,
+    amount,
+    currency,
+    billing_date,
+    next_billing_date,
+    gmail_message_id,
+    raw_snippet,
+    cycle,
+    category,
+    status,
+    created_at
+)
+VALUES (
+    %(id)s,
+    %(user_id)s,
+    %(provider)s,
+    %(item_name)s,
+    %(amount)s,
+    %(currency)s,
+    %(billing_date)s,
+    %(next_billing_date)s,
+    %(gmail_message_id)s,
+    %(raw_snippet)s,
+    %(cycle)s,
+    %(category)s,
+    %(status)s,
+    %(created_at)s
+)
+ON CONFLICT (user_id, gmail_message_id, item_name) DO NOTHING
+"""
+
+
+def build_insert_params(user_id: UUID, record: ParsedReceiptRecord) -> dict[str, object]:
+    """Convert a ParsedReceiptRecord into snake_case parameters for parsed_receipts."""
+    if record.cycle not in VALID_CYCLES:
+        raise ValueError(f"Invalid cycle: {record.cycle}")
+
+    return {
+        "id": uuid4(),
+        "user_id": user_id,
+        "provider": record.provider[:32],
+        "item_name": record.item_name[:120],
+        "amount": record.amount,
+        "currency": record.currency[:8],
+        "billing_date": record.billing_date,
+        "next_billing_date": record.next_billing_date,
+        "gmail_message_id": record.gmail_message_id[:128],
+        "raw_snippet": record.raw_snippet[:500],
+        "cycle": record.cycle,
+        "category": record.category[:32] if record.category else None,
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc),
+    }
+
+
+def insert_pending_receipts(
+    database_url: str,
+    user_id: UUID,
+    records: Iterable[ParsedReceiptRecord],
+) -> int:
+    """Insert pending receipts into parsed_receipts with idempotent deduplication."""
+    rows: Sequence[dict[str, object]] = [build_insert_params(user_id, r) for r in records]
+    if not rows:
+        return 0
+
+    inserted = 0
+    with psycopg.connect(database_url) as conn:
+        with conn.cursor() as cur:
+            for row in rows:
+                cur.execute(INSERT_PENDING_RECEIPT_SQL, row)
+                if cur.rowcount == 1:
+                    inserted += 1
+        conn.commit()
+    return inserted
