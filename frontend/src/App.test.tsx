@@ -102,6 +102,19 @@ const INITIAL_SUBSCRIPTIONS: SubscriptionItem[] = [
 
 let dbItems: SubscriptionItem[] = [];
 let notesMap: Record<string, string | null> = {};
+let receiptItems: Array<{
+  id: string;
+  provider: string;
+  itemName: string;
+  amount: number;
+  currency: string;
+  billingDate: string;
+  nextBillingDate: string | null;
+  gmailMessageId: string;
+  rawSnippet: string;
+  status: 'pending' | 'confirmed' | 'dismissed';
+  createdAt: string;
+}> = [];
 
 function buildSummary(): SubscriptionSummary {
   const active = dbItems.filter((s) => s.status === 'active');
@@ -161,6 +174,50 @@ const server = setupServer(
   http.get(`${API_BASE}/api/subscriptions`, () => HttpResponse.json(dbItems)),
   http.get(`${API_BASE}/api/subscriptions/summary`, () => HttpResponse.json(buildSummary())),
   http.get(`${API_BASE}/api/subscriptions/reminders`, () => HttpResponse.json([])),
+  http.get(`${API_BASE}/api/receipts`, ({ request }) => {
+    const url = new URL(request.url);
+    const status = url.searchParams.get('status');
+    const filtered = status ? receiptItems.filter((r) => r.status === status) : receiptItems;
+    return HttpResponse.json(filtered);
+  }),
+  http.post(`${API_BASE}/api/receipts/:id/confirm`, ({ params }) => {
+    const receipt = receiptItems.find((r) => r.id === params.id);
+    if (!receipt) return new HttpResponse(null, { status: 404 });
+    receiptItems = receiptItems.map((r) =>
+      r.id === params.id ? { ...r, status: 'confirmed' } : r
+    );
+    const created: SubscriptionItem = {
+      id: String(dbItems.length + 1),
+      name: receipt.itemName,
+      amount: receipt.amount,
+      currency: receipt.currency,
+      cycle: 'monthly',
+      billingDay: 14,
+      billingMonth: null,
+      category: '音樂',
+      status: 'active',
+      remindBeforeDays: 3,
+      startDate: receipt.billingDate,
+      lastUsedDate: null,
+      monthlyAverage: receipt.amount,
+      nextBillingDate: receipt.nextBillingDate ?? '2027-01-14',
+      daysUntilBilling: 30,
+      yearlySavings: receipt.amount * 12,
+    };
+    dbItems = [...dbItems, created];
+    return HttpResponse.json({
+      receipt: { ...receipt, status: 'confirmed' },
+      subscription: created,
+      mergedWithExisting: false,
+    });
+  }),
+  http.post(`${API_BASE}/api/receipts/:id/dismiss`, ({ params }) => {
+    receiptItems = receiptItems.map((r) =>
+      r.id === params.id ? { ...r, status: 'dismissed' } : r
+    );
+    const updated = receiptItems.find((r) => r.id === params.id);
+    return HttpResponse.json(updated);
+  }),
   http.get(`${API_BASE}/api/subscriptions/export`, () =>
     HttpResponse.json({
       version: 1,
@@ -318,6 +375,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/');
   dbItems = INITIAL_SUBSCRIPTIONS.map((s) => ({ ...s }));
   notesMap = {};
+  receiptItems = [];
 });
 
 afterEach(() => {
@@ -492,6 +550,12 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
         }
         return HttpResponse.json([]);
       }),
+      http.get(`${API_BASE}/api/receipts`, ({ request }) => {
+        if (request.headers.get('Authorization') === 'Bearer expired-token') {
+          return new HttpResponse(null, { status: 401 });
+        }
+        return HttpResponse.json([]);
+      }),
       http.post(`${API_BASE}/api/auth/refresh`, () =>
         HttpResponse.json({
           accessToken: 'new-access-token',
@@ -528,6 +592,7 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
       http.get(`${API_BASE}/api/subscriptions`, () => new HttpResponse(null, { status: 401 })),
       http.get(`${API_BASE}/api/subscriptions/summary`, () => new HttpResponse(null, { status: 401 })),
       http.get(`${API_BASE}/api/subscriptions/reminders`, () => new HttpResponse(null, { status: 401 })),
+      http.get(`${API_BASE}/api/receipts`, () => new HttpResponse(null, { status: 401 })),
       http.post(`${API_BASE}/api/auth/refresh`, () => new HttpResponse(null, { status: 401 }))
     );
 
@@ -732,5 +797,73 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
       expect(screen.getByText('即將扣款提醒（1 筆）')).toBeInTheDocument();
     });
     expect(screen.getByText('Netflix · 2 天後')).toBeInTheDocument();
+  });
+
+  it('displays pending receipt card and confirms receipt into subscription list', async () => {
+    receiptItems = [
+      {
+        id: 'r1',
+        provider: 'spotify',
+        itemName: 'Spotify Duo',
+        amount: 198,
+        currency: 'TWD',
+        billingDate: '2026-12-14',
+        nextBillingDate: '2027-01-14',
+        gmailMessageId: 'msg-1',
+        rawSnippet: 'Spotify 扣款收據 NT$198',
+        status: 'pending',
+        createdAt: '2026-12-14T09:00:00Z',
+      },
+    ];
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('有 1 封待確認收據')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '去確認' }));
+    expect(screen.getByText('Spotify Duo')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '確認寫入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,611')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('有 1 封待確認收據')).not.toBeInTheDocument();
+  });
+
+  it('dismisses pending receipt without changing monthly total', async () => {
+    receiptItems = [
+      {
+        id: 'r2',
+        provider: 'netflix',
+        itemName: 'Netflix Extra',
+        amount: 100,
+        currency: 'TWD',
+        billingDate: '2026-12-14',
+        nextBillingDate: '2027-01-14',
+        gmailMessageId: 'msg-2',
+        rawSnippet: 'Netflix 扣款收據 NT$100',
+        status: 'pending',
+        createdAt: '2026-12-14T09:00:00Z',
+      },
+    ];
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('有 1 封待確認收據')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '去確認' }));
+    fireEvent.click(screen.getByRole('button', { name: '忽略' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('有 1 封待確認收據')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('NT$1,413')).toBeInTheDocument();
   });
 });
