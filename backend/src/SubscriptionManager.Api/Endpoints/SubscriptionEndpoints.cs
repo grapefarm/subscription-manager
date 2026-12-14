@@ -406,7 +406,9 @@ public static class SubscriptionEndpoints
                     s.RemindBeforeDays,
                     s.StartDate,
                     s.LastUsedDate,
-                    s.Notes))
+                    s.Notes,
+                    s.CreatedAt,
+                    s.UpdatedAt))
                 .ToListAsync(ct);
 
             return Results.Ok(new SubscriptionExportDto(1, DateTimeOffset.UtcNow, items));
@@ -481,7 +483,7 @@ public static class SubscriptionEndpoints
                         return Results.BadRequest(new { message = $"匯入項目「{item.Name}」狀態無效。" });
                 }
 
-                var startDate = item.StartDate == default ? today : item.StartDate;
+                var startDate = item.StartDate ?? today;
                 if (ValidateStartDate(startDate) is { } startDateError)
                 {
                     return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{startDateError}" });
@@ -502,55 +504,24 @@ public static class SubscriptionEndpoints
                     StartDate = startDate,
                     LastUsedDate = item.LastUsedDate,
                     Notes = normalizedNotes,
-                    CreatedAt = now,
-                    UpdatedAt = now
+                    CreatedAt = item.CreatedAt ?? now,
+                    UpdatedAt = item.UpdatedAt ?? item.CreatedAt ?? now
                 });
             }
 
-            var existing = await db.Subscriptions
-                .Where(s => s.UserId == userId && !s.IsDeleted)
-                .ToListAsync(ct);
-
-            var existingKeys = existing
-                .Select(s => (
-                    Name: s.Name.Trim().ToLowerInvariant(),
-                    s.Amount,
-                    s.Cycle,
-                    s.BillingDay,
-                    s.Status))
-                .ToHashSet();
-
-            var toInsert = new List<Subscription>();
-            var skipped = 0;
-
-            foreach (var candidate in prepared)
+            if (prepared.Count > 0)
             {
-                var key = (
-                    Name: candidate.Name.ToLowerInvariant(),
-                    candidate.Amount,
-                    candidate.Cycle,
-                    candidate.BillingDay,
-                    candidate.Status);
-
-                if (!existingKeys.Add(key))
-                {
-                    skipped++;
-                    continue;
-                }
-
-                toInsert.Add(candidate);
-            }
-
-            if (toInsert.Count > 0)
-            {
-                db.Subscriptions.AddRange(toInsert);
+                db.Subscriptions.AddRange(prepared);
                 await db.SaveChangesAsync(ct);
             }
 
+            var totalCount = await db.Subscriptions
+                .CountAsync(s => s.UserId == userId && !s.IsDeleted, ct);
+
             return Results.Ok(new ImportSubscriptionsResultDto(
-                toInsert.Count,
-                skipped,
-                existing.Count + toInsert.Count));
+                prepared.Count,
+                0,
+                totalCount));
         });
 
         group.MapGet("/reminders", async (

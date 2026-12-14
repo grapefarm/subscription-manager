@@ -11,6 +11,8 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
 {
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<ParsedReceipt> ParsedReceipts => Set<ParsedReceipt>();
+    public DbSet<ReminderLog> ReminderLogs => Set<ReminderLog>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -37,6 +39,27 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
             entity.Property(t => t.TokenHash).HasMaxLength(128).IsRequired();
             entity.HasIndex(t => t.TokenHash).IsUnique();
             entity.HasIndex(t => t.UserId);
+        });
+
+        builder.Entity<ParsedReceipt>(entity =>
+        {
+            entity.HasKey(r => r.Id);
+            entity.Property(r => r.Provider).HasMaxLength(32).IsRequired();
+            entity.Property(r => r.ItemName).HasMaxLength(120).IsRequired();
+            entity.Property(r => r.Amount).HasPrecision(18, 2);
+            entity.Property(r => r.Currency).HasMaxLength(8).IsRequired();
+            entity.Property(r => r.GmailMessageId).HasMaxLength(128).IsRequired();
+            entity.Property(r => r.RawSnippet).HasMaxLength(500).IsRequired();
+            entity.Property(r => r.Status).HasConversion<string>().HasMaxLength(20);
+            entity.HasIndex(r => new { r.UserId, r.Status });
+            entity.HasIndex(r => new { r.UserId, r.GmailMessageId, r.ItemName }).IsUnique();
+        });
+
+        builder.Entity<ReminderLog>(entity =>
+        {
+            entity.HasKey(l => l.Id);
+            entity.HasIndex(l => new { l.SubscriptionId, l.BillingDate }).IsUnique();
+            entity.HasIndex(l => l.UserId);
         });
     }
 }

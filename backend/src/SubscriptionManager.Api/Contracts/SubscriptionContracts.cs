@@ -80,9 +80,11 @@ public sealed record ExportedSubscriptionDto(
     string Category,
     string Status,
     int RemindBeforeDays,
-    DateOnly StartDate,
+    DateOnly? StartDate,
     DateOnly? LastUsedDate,
-    string? Notes);
+    string? Notes,
+    DateTimeOffset? CreatedAt = null,
+    DateTimeOffset? UpdatedAt = null);
 
 public sealed record SubscriptionExportDto(
     int Version,
