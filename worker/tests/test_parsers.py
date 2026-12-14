@@ -359,7 +359,7 @@ def test_postgres_insert_savepoint_and_conflict_dedup() -> None:
                     provider varchar(32) NOT NULL,
                     item_name varchar(120) NOT NULL,
                     amount numeric(18,2) NOT NULL,
-                    currency varchar(8) NOT NULL,
+                    currency varchar(8) NOT NULL CHECK (char_length(currency) = 3),
                     billing_date date NOT NULL,
                     next_billing_date date NULL,
                     gmail_message_id varchar(128) NOT NULL,
