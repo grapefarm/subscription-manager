@@ -169,7 +169,6 @@ namespace SubscriptionManager.Infrastructure.Migrations
                         .HasColumnName("billing_date");
 
                     b.Property<string>("Category")
-                        .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
                         .HasColumnName("category");

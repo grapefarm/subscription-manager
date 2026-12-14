@@ -266,6 +266,54 @@ public class ReceiptWorkflowTests(TestWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task GetReceipts_NullCategoryInfersFromProvider_WhileExplicitOtherIsPreserved()
+    {
+        var client = await CreateRegisteredClientAsync();
+        var me = await client.GetFromJsonAsync<AuthUserDto>("/api/auth/me");
+        Assert.NotNull(me);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.ParsedReceipts.AddRange(
+                new ParsedReceipt
+                {
+                    UserId = me.Id,
+                    Provider = "netflix",
+                    ItemName = "Netflix",
+                    Amount = 390m,
+                    Currency = "TWD",
+                    BillingDate = new DateOnly(2026, 12, 14),
+                    GmailMessageId = $"nf-null-{Guid.NewGuid():N}",
+                    RawSnippet = "Netflix receipt",
+                    Cycle = SubscriptionCycle.Monthly,
+                    Category = null,
+                    Status = ParsedReceiptStatus.Pending
+                },
+                new ParsedReceipt
+                {
+                    UserId = me.Id,
+                    Provider = "netflix",
+                    ItemName = "Netflix Gift",
+                    Amount = 200m,
+                    Currency = "TWD",
+                    BillingDate = new DateOnly(2026, 12, 14),
+                    GmailMessageId = $"nf-other-{Guid.NewGuid():N}",
+                    RawSnippet = "Netflix explicit other",
+                    Cycle = SubscriptionCycle.Monthly,
+                    Category = "其他",
+                    Status = ParsedReceiptStatus.Pending
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var pending = await client.GetFromJsonAsync<List<ParsedReceiptDto>>("/api/receipts?status=pending");
+        Assert.NotNull(pending);
+        Assert.Contains(pending, r => r.ItemName == "Netflix" && r.Category == "影音");
+        Assert.Contains(pending, r => r.ItemName == "Netflix Gift" && r.Category == "其他");
+    }
+
+    [Fact]
     public async Task ConfirmReceipt_PriceHike_UpdatesExistingSubscriptionInsteadOfDuplicating()
     {
         var client = await CreateRegisteredClientAsync();

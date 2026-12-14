@@ -200,11 +200,6 @@ public static class ReceiptEndpoints
             return (Results.BadRequest(new { message = "收據狀態無效。" }), false);
         }
 
-        if (receipt.Status == ParsedReceiptStatus.Unknown)
-        {
-            return (Results.BadRequest(new { message = "收據狀態無效。" }), false);
-        }
-
         if (receipt.Status != ParsedReceiptStatus.Pending)
         {
             return (Results.Conflict(new { message = "此收據已處理過。" }), false);
@@ -394,7 +389,7 @@ public static class ReceiptEndpoints
 
     private static string InferCategory(string provider, string? currentCategory)
     {
-        if (!string.IsNullOrWhiteSpace(currentCategory) && currentCategory != "其他")
+        if (!string.IsNullOrWhiteSpace(currentCategory))
         {
             return currentCategory.Trim();
         }

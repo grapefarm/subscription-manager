@@ -122,8 +122,8 @@ export default function App() {
       const nextReceipts = await fetchPendingReceipts(loadStoredAuth() ?? latestAuth, setAuth);
       setPendingReceipts(nextReceipts);
       setReceiptsError(null);
-    } catch (err: unknown) {
-      setReceiptsError(err instanceof Error ? err.message : '無法載入待確認收據');
+    } catch {
+      setReceiptsError('無法載入待確認收據。');
     }
   }, []);
 
@@ -209,9 +209,9 @@ export default function App() {
           setPendingReceipts(nextReceipts);
         }
       })
-      .catch((err: unknown) => {
+      .catch(() => {
         if (!cancelled) {
-          setReceiptsError(err instanceof Error ? err.message : '無法載入待確認收據');
+          setReceiptsError('無法載入待確認收據。');
         }
       });
 
