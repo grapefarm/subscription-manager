@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+import html
 import re
 
 from .base import (
@@ -56,7 +57,33 @@ def _normalize_item_name(raw_name: str) -> str:
     return cleaned[:120] or "Google Play"
 
 
-def _infer_item_name_from_text(clean_subject: str, clean_body: str) -> str:
+_BLOCK_BREAK_TAG_RE = re.compile(r"</?(?:p|div|br|li|tr|td|th|h[1-6])\b[^>]*>", re.IGNORECASE)
+_ANY_TAG_RE = re.compile(r"<[^>]+>")
+_ORDER_PREFIX_RE = re.compile(r"^(?:order|訂單)\s*GPA\.[0-9A-Za-z.-]*\s*[:：.-]?\s*", re.IGNORECASE)
+
+
+def _segment_body_preserving_blocks(raw_body: str) -> str:
+    text = _BLOCK_BREAK_TAG_RE.sub("\n", raw_body)
+    text = _ANY_TAG_RE.sub("", text)
+    return html.unescape(text)
+
+
+def _extract_last_segment_before_amount(raw_body: str, clean_body: str) -> str | None:
+    segmented = _segment_body_preserving_blocks(raw_body) if raw_body else clean_body
+    amt_match = re.search(_CURRENCY_TOKEN, segmented, re.IGNORECASE)
+    if not amt_match:
+        return None
+    before_amount = segmented[: amt_match.start()]
+    cleaned_before = re.sub(r"(?:order|訂單)\s*GPA\.[0-9A-Za-z.-]+", "\n", before_amount, flags=re.IGNORECASE)
+    parts = [
+        _ORDER_PREFIX_RE.sub("", p).strip(" .:-")
+        for p in re.split(r"[\r\n!?。！]+|\.(?!\d)", cleaned_before)
+    ]
+    non_empty = [p for p in parts if p]
+    return non_empty[-1] if non_empty else None
+
+
+def _infer_item_name_from_text(clean_subject: str, clean_body: str, raw_body: str = "") -> str:
     for match in _LABELED_ITEM_ONLY_RE.finditer(clean_body):
         labeled = match.group(1).strip()
         if SKIP_RECEIPT_ROW_RE.search(labeled):
@@ -72,11 +99,9 @@ def _infer_item_name_from_text(clean_subject: str, clean_body: str) -> str:
     if re.search(r"youtube\s+music", clean_subject, re.IGNORECASE):
         return "YouTube Music"
 
-    # Look at the product text immediately preceding the first charge amount (ignoring trailing ads)
-    amt_match = re.search(_CURRENCY_TOKEN, clean_body, re.IGNORECASE)
-    if amt_match:
-        before_amount = clean_body[: amt_match.start()]
-        near_amount_canonical = canonicalize_known_service(before_amount)
+    last_segment = _extract_last_segment_before_amount(raw_body, clean_body)
+    if last_segment:
+        near_amount_canonical = canonicalize_known_service(last_segment)
         if near_amount_canonical is not None:
             return near_amount_canonical
 
@@ -184,7 +209,7 @@ def parse_google_play_email(
         return []
 
     amount, currency = amount_currency
-    item_name = _infer_item_name_from_text(clean_subject, clean_body)
+    item_name = _infer_item_name_from_text(clean_subject, clean_body, raw_body=body)
     category = infer_category_by_service(item_name, "google_play")
     try:
         return [

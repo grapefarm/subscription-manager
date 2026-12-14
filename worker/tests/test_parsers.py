@@ -929,3 +929,55 @@ def test_google_play_unlabeled_product_next_to_amount_distinguishes_tv_and_kids(
     assert prem_with_tv_ad[0].item_name == "YouTube"
     assert prem_with_tv_ad[0].category == "影音"
     assert prem_with_tv_ad[0].amount == Decimal("199.00")
+
+
+def test_google_play_unlabeled_ignores_leading_ads_and_greetings_before_amount() -> None:
+    cases = [
+        (
+            "Thanks for trying YouTube Music! Order GPA.1. YouTube Premium NT$199. Billing date: 2026-12-16.",
+            "YouTube",
+            "影音",
+            Decimal("199.00"),
+            "msg-gp-lead-ad-1",
+        ),
+        (
+            "Watch YouTube TV. Order GPA.1. YouTube Premium NT$199. Billing date: 2026-12-16.",
+            "YouTube",
+            "影音",
+            Decimal("199.00"),
+            "msg-gp-lead-ad-2",
+        ),
+        (
+            "Thanks for trying YouTube Music! Order GPA.1. ChatGPT Plus NT$650. Billing date: 2026-12-16.",
+            "ChatGPT",
+            "工具",
+            Decimal("650.00"),
+            "msg-gp-lead-ad-3",
+        ),
+        (
+            "Watch YouTube TV. Order GPA.1. Spotify Premium NT$149. Billing date: 2026-12-16.",
+            "Spotify",
+            "音樂",
+            Decimal("149.00"),
+            "msg-gp-lead-ad-4",
+        ),
+        (
+            "<p>Try YouTube Music Premium free</p><p>YouTube Premium NT$199</p><p>Billing date: 2026-12-16</p>",
+            "YouTube",
+            "影音",
+            Decimal("199.00"),
+            "msg-gp-lead-ad-html",
+        ),
+    ]
+
+    for body, expected_name, expected_cat, expected_amt, msg_id in cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1
+        assert records[0].item_name == expected_name
+        assert records[0].category == expected_cat
+        assert records[0].amount == expected_amt
