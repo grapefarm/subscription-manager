@@ -1020,3 +1020,29 @@ def test_google_play_unlabeled_skips_amount_labels_and_splits_colon_dash_questio
         assert records[0].item_name == "YouTube"
         assert records[0].category == "影音"
         assert records[0].amount == Decimal("199.00")
+
+
+def test_google_play_unlabeled_colon_after_name_and_total_price_and_span_ads() -> None:
+    cases = [
+        ("YouTube TV: annual US$82.99. Billing date: 2026-12-16.", "YouTube TV", "影音", "yearly", Decimal("82.99"), "msg-gp-col-tv-yr"),
+        ("YouTube TV: monthly NT$2,500. Billing date: 2026-12-16.", "YouTube TV", "影音", "monthly", Decimal("2500.00"), "msg-gp-col-tv-mo"),
+        ("YouTube Music: Premium NT$149. Billing date: 2026-12-16.", "YouTube Music", "音樂", "monthly", Decimal("149.00"), "msg-gp-col-music"),
+        ("YouTube Kids：月繳 NT$149. Billing date: 2026-12-16.", "YouTube Kids", "影音", "monthly", Decimal("149.00"), "msg-gp-col-kids"),
+        ("Netflix: Standard NT$390. Billing date: 2026-12-16.", "Netflix", "影音", "monthly", Decimal("390.00"), "msg-gp-col-nf"),
+        ("YouTube TV\nTotal Price: NT$2,500\nBilling date: 2026-12-16", "YouTube TV", "影音", "monthly", Decimal("2500.00"), "msg-gp-tot-price"),
+        ("YouTube TV\nPrice: (1 mo.) NT$2,500\nBilling date: 2026-12-16", "YouTube TV", "影音", "monthly", Decimal("2500.00"), "msg-gp-price-1mo"),
+        ("YouTube Premium - Family NT$479. Billing date: 2026-12-16.", "YouTube", "影音", "monthly", Decimal("479.00"), "msg-gp-prem-fam"),
+        ("<span>Try YouTube Music</span> YouTube Premium NT$199. Billing date: 2026-12-16.", "YouTube", "影音", "monthly", Decimal("199.00"), "msg-gp-span-ad"),
+    ]
+    for body, expected_name, expected_cat, expected_cycle, expected_amt, msg_id in cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1
+        assert records[0].item_name == expected_name
+        assert records[0].category == expected_cat
+        assert records[0].cycle == expected_cycle
+        assert records[0].amount == expected_amt

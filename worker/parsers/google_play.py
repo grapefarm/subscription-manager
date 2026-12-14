@@ -8,6 +8,7 @@ from .base import (
     ParsedReceiptRecord,
     SKIP_RECEIPT_ROW_RE,
     _CURRENCY_TOKEN,
+    _KNOWN_SERVICE_PATTERNS,
     _match_currency_amount,
     build_snippet,
     canonicalize_known_service,
@@ -57,39 +58,43 @@ def _normalize_item_name(raw_name: str) -> str:
     return cleaned[:120] or "Google Play"
 
 
-_BLOCK_BREAK_TAG_RE = re.compile(r"</?(?:p|div|br|li|tr|td|th|h[1-6])\b[^>]*>", re.IGNORECASE)
-_ANY_TAG_RE = re.compile(r"<[^>]+>")
-_ORDER_PREFIX_RE = re.compile(r"^(?:order|訂單)\s*GPA\.[0-9A-Za-z.-]*\s*[:：.-]?\s*", re.IGNORECASE)
-_AMOUNT_LABEL_ONLY_RE = re.compile(
-    r"^(?:price|total|amount|subtotal|價格|金額|總計|合計|料金)\s*[:：]?$",
+_ALLOWED_BETWEEN_SERVICE_AND_AMOUNT_RE = re.compile(
+    r"^(?:"
+    r"[\s:：\-–—/().,|]+"
+    r"|\d+\s*(?:gb|tb)"
+    r"|\d+"
+    r"|premium|standard|basic|family|duo|student|individual|lite|plus|pro|plan|subscription|storage|with"
+    r"|annual|yearly|monthly|quarterly|year|month|mo|yr"
+    r"|total|price|amount|subtotal"
+    r"|個人|家庭|雙人|學生|高級|標準|基本|方案|訂閱"
+    r"|年繳|年額|月繳|季繳|年|月"
+    r"|價格|金額|總計|合計|料金|總金額|實付金額"
+    r")*$",
     re.IGNORECASE,
 )
 
 
-def _segment_body_preserving_blocks(raw_body: str) -> str:
-    text = _BLOCK_BREAK_TAG_RE.sub("\n", raw_body)
-    text = _ANY_TAG_RE.sub("", text)
-    return html.unescape(text)
-
-
-def _extract_last_segment_before_amount(raw_body: str, clean_body: str) -> str | None:
-    segmented = _segment_body_preserving_blocks(raw_body) if raw_body else clean_body
-    amt_match = re.search(_CURRENCY_TOKEN, segmented, re.IGNORECASE)
+def _find_nearest_service_before_amount(clean_body: str) -> str | None:
+    amt_match = re.search(_CURRENCY_TOKEN, clean_body, re.IGNORECASE)
     if not amt_match:
         return None
-    before_amount = segmented[: amt_match.start()]
-    cleaned_before = re.sub(r"(?:order|訂單)\s*GPA\.[0-9A-Za-z.-]+", "\n", before_amount, flags=re.IGNORECASE)
-    parts = [
-        _ORDER_PREFIX_RE.sub("", p).strip(" .:-()")
-        for p in re.split(r"[\r\n!?。！？:：]+|\.(?!\d)|\s+-\s+", cleaned_before)
-    ]
-    non_empty = [p for p in parts if p]
-    while non_empty and _AMOUNT_LABEL_ONLY_RE.match(non_empty[-1]):
-        non_empty.pop()
-    return non_empty[-1] if non_empty else None
+    before_amount = clean_body[: amt_match.start()]
+
+    matches: list[tuple[int, int, str]] = []
+    for pattern, canonical in _KNOWN_SERVICE_PATTERNS:
+        for m in pattern.finditer(before_amount):
+            matches.append((m.end(), m.start(), canonical))
+
+    # Check closest to the amount first (highest end index, then longest match)
+    matches.sort(key=lambda item: (item[0], item[0] - item[1]), reverse=True)
+    for end_idx, _start_idx, canonical in matches:
+        between = before_amount[end_idx:]
+        if _ALLOWED_BETWEEN_SERVICE_AND_AMOUNT_RE.match(between):
+            return canonical
+    return None
 
 
-def _infer_item_name_from_text(clean_subject: str, clean_body: str, raw_body: str = "") -> str:
+def _infer_item_name_from_text(clean_subject: str, clean_body: str) -> str:
     for match in _LABELED_ITEM_ONLY_RE.finditer(clean_body):
         labeled = match.group(1).strip()
         if SKIP_RECEIPT_ROW_RE.search(labeled):
@@ -105,22 +110,15 @@ def _infer_item_name_from_text(clean_subject: str, clean_body: str, raw_body: st
     if re.search(r"youtube\s+music", clean_subject, re.IGNORECASE):
         return "YouTube Music"
 
-    last_segment = _extract_last_segment_before_amount(raw_body, clean_body)
-    if last_segment:
-        near_amount_canonical = canonicalize_known_service(last_segment)
-        if near_amount_canonical is not None:
-            return near_amount_canonical
+    nearest = _find_nearest_service_before_amount(clean_body)
+    if nearest is not None:
+        return nearest
 
-    combined = f"{clean_subject}\n{clean_body}"
-    lower = combined.lower()
-    if "youtube" in lower:
-        return "YouTube"
-    if "spotify" in lower:
-        return "Spotify"
-    if "google one" in lower:
-        return "Google One"
-    if "chatgpt" in lower:
-        return "ChatGPT"
+    # Fallback: only check subject / body if no labeled item and no direct pre-amount service matched
+    from_subject = canonicalize_known_service(clean_subject)
+    if from_subject is not None:
+        return from_subject
+
     return "Google Play"
 
 
@@ -215,7 +213,7 @@ def parse_google_play_email(
         return []
 
     amount, currency = amount_currency
-    item_name = _infer_item_name_from_text(clean_subject, clean_body, raw_body=body)
+    item_name = _infer_item_name_from_text(clean_subject, clean_body)
     category = infer_category_by_service(item_name, "google_play")
     try:
         return [
