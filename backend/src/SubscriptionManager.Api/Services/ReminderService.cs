@@ -28,7 +28,7 @@ public sealed class LoggingReminderNotifier(
         }
 
         var summary = string.Join(", ", items.Select(i => $"{i.Name} (NT${i.Amount:0.##}, {i.DaysUntilBilling}d)"));
-        logger.LogInformation("Billing reminder for {Email}: {Summary}", email, summary);
+        logger.LogInformation("Billing reminder for {Email}: {Summary}", MaskEmail(email), summary);
 
         var smtpHost = configuration["Smtp:Host"];
         if (string.IsNullOrWhiteSpace(smtpHost))
@@ -57,6 +57,16 @@ public sealed class LoggingReminderNotifier(
         };
 
         await client.SendMailAsync(message, cancellationToken);
+    }
+
+    private static string MaskEmail(string email)
+    {
+        var atIndex = email.IndexOf('@');
+        if (atIndex <= 1)
+        {
+            return "***";
+        }
+        return $"{email[0]}***{email[atIndex..]}";
     }
 }
 
@@ -108,8 +118,15 @@ public sealed class UpcomingBillingReminderService(
 
             if (dueSoon.Count > 0)
             {
-                await notifier.NotifyAsync(email, dueSoon, cancellationToken);
-                notificationsSent++;
+                try
+                {
+                    await notifier.NotifyAsync(email, dueSoon, cancellationToken);
+                    notificationsSent++;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogError(ex, "Failed to send billing reminder for user {UserId}.", group.Key);
+                }
             }
         }
 

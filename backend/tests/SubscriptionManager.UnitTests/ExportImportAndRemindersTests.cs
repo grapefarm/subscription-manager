@@ -95,6 +95,35 @@ public class ExportImportAndRemindersTests(TestWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task Import_NullItemInList_ReturnsBadRequest()
+    {
+        var client = await CreateRegisteredClientAsync();
+
+        var response = await client.PostAsJsonAsync(
+            "/api/subscriptions/import",
+            new { subscriptions = new object?[] { null } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Import_StartDateYear9999_ReturnsBadRequest()
+    {
+        var client = await CreateRegisteredClientAsync();
+
+        var invalidImport = new ImportSubscriptionsRequest([
+            new ExportedSubscriptionDto("Netflix", 390m, "TWD", "monthly", 15, null, "影音", "active", 3, new DateOnly(9999, 12, 31), null, null)
+        ]);
+
+        var response = await client.PostAsJsonAsync("/api/subscriptions/import", invalidImport);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        var list = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(list);
+        Assert.Empty(list);
+    }
+
+    [Fact]
     public async Task RemindersEndpoint_ReturnsOnlyActiveDueSoonSubscriptions()
     {
         var client = await CreateRegisteredClientAsync();

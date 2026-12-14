@@ -14,6 +14,14 @@ public static class SubscriptionEndpoints
     private static readonly HashSet<string> AllowedCategories =
         ["影音", "音樂", "雲端", "工具", "遊戲", "其他"];
 
+    private static readonly DateOnly MinStartDate = new(2000, 1, 1);
+    private static readonly DateOnly MaxStartDate = new(2100, 12, 31);
+
+    private static string? ValidateStartDate(DateOnly startDate) =>
+        startDate < MinStartDate || startDate > MaxStartDate
+            ? "開始日期無效。"
+            : null;
+
     public static void MapSubscriptionEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/subscriptions").RequireAuthorization();
@@ -169,6 +177,12 @@ public static class SubscriptionEndpoints
             }
 
             var today = SubscriptionCalculator.GetTaipeiToday();
+            var startDate = request.StartDate ?? today;
+            if (ValidateStartDate(startDate) is { } startDateError)
+            {
+                return Results.BadRequest(new { message = startDateError });
+            }
+
             var now = DateTimeOffset.UtcNow;
 
             var entity = new Subscription
@@ -183,7 +197,7 @@ public static class SubscriptionEndpoints
                 Category = request.Category.Trim(),
                 Status = SubscriptionStatus.Active,
                 RemindBeforeDays = Math.Clamp(request.RemindBeforeDays ?? 3, 0, 30),
-                StartDate = request.StartDate ?? today,
+                StartDate = startDate,
                 Notes = normalizedNotes,
                 CreatedAt = now,
                 UpdatedAt = now
@@ -428,6 +442,11 @@ public static class SubscriptionEndpoints
 
             foreach (var item in request.Subscriptions)
             {
+                if (item is null)
+                {
+                    return Results.BadRequest(new { message = "匯入清單含有空白項目。" });
+                }
+
                 var validationError = ValidateRequest(
                     item.Name,
                     item.Amount,
@@ -462,6 +481,12 @@ public static class SubscriptionEndpoints
                         return Results.BadRequest(new { message = $"匯入項目「{item.Name}」狀態無效。" });
                 }
 
+                var startDate = item.StartDate == default ? today : item.StartDate;
+                if (ValidateStartDate(startDate) is { } startDateError)
+                {
+                    return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{startDateError}" });
+                }
+
                 prepared.Add(new Subscription
                 {
                     UserId = userId,
@@ -474,7 +499,7 @@ public static class SubscriptionEndpoints
                     Category = item.Category.Trim(),
                     Status = status,
                     RemindBeforeDays = Math.Clamp(item.RemindBeforeDays, 0, 30),
-                    StartDate = item.StartDate == default ? today : item.StartDate,
+                    StartDate = startDate,
                     LastUsedDate = item.LastUsedDate,
                     Notes = normalizedNotes,
                     CreatedAt = now,

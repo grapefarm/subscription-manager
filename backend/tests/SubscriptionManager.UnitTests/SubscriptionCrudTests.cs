@@ -170,6 +170,11 @@ public class SubscriptionCrudTests(TestWebApplicationFactory factory)
             "/api/subscriptions",
             new CreateSubscriptionRequest("Netflix", 390m, "TWD", "monthly", 15, null, "影音", 3, null, longNotes));
         Assert.Equal(HttpStatusCode.BadRequest, oversizedNotes.StatusCode);
+
+        var outOfRangeStartDate = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest("Netflix", 390m, "TWD", "monthly", 15, null, "影音", 3, new DateOnly(9999, 12, 31)));
+        Assert.Equal(HttpStatusCode.BadRequest, outOfRangeStartDate.StatusCode);
     }
 
     [Fact]
