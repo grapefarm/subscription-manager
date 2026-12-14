@@ -60,6 +60,10 @@ def _normalize_item_name(raw_name: str) -> str:
 _BLOCK_BREAK_TAG_RE = re.compile(r"</?(?:p|div|br|li|tr|td|th|h[1-6])\b[^>]*>", re.IGNORECASE)
 _ANY_TAG_RE = re.compile(r"<[^>]+>")
 _ORDER_PREFIX_RE = re.compile(r"^(?:order|訂單)\s*GPA\.[0-9A-Za-z.-]*\s*[:：.-]?\s*", re.IGNORECASE)
+_AMOUNT_LABEL_ONLY_RE = re.compile(
+    r"^(?:price|total|amount|subtotal|價格|金額|總計|合計|料金)\s*[:：]?$",
+    re.IGNORECASE,
+)
 
 
 def _segment_body_preserving_blocks(raw_body: str) -> str:
@@ -76,10 +80,12 @@ def _extract_last_segment_before_amount(raw_body: str, clean_body: str) -> str |
     before_amount = segmented[: amt_match.start()]
     cleaned_before = re.sub(r"(?:order|訂單)\s*GPA\.[0-9A-Za-z.-]+", "\n", before_amount, flags=re.IGNORECASE)
     parts = [
-        _ORDER_PREFIX_RE.sub("", p).strip(" .:-")
-        for p in re.split(r"[\r\n!?。！]+|\.(?!\d)", cleaned_before)
+        _ORDER_PREFIX_RE.sub("", p).strip(" .:-()")
+        for p in re.split(r"[\r\n!?。！？:：]+|\.(?!\d)|\s+-\s+", cleaned_before)
     ]
     non_empty = [p for p in parts if p]
+    while non_empty and _AMOUNT_LABEL_ONLY_RE.match(non_empty[-1]):
+        non_empty.pop()
     return non_empty[-1] if non_empty else None
 
 

@@ -981,3 +981,42 @@ def test_google_play_unlabeled_ignores_leading_ads_and_greetings_before_amount()
         assert records[0].item_name == expected_name
         assert records[0].category == expected_cat
         assert records[0].amount == expected_amt
+
+
+def test_google_play_unlabeled_skips_amount_labels_and_splits_colon_dash_question_ads() -> None:
+    amount_label_cases = [
+        ("YouTube TV\nPrice: NT$2,500\nBilling date: 2026-12-16", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-lbl-nl-price"),
+        ("YouTube TV<br>Total: NT$2,500<br>Billing date: 2026-12-16", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-lbl-br-total"),
+        ("<p>YouTube Kids</p><p>價格：NT$149</p><p>Billing date: 2026-12-16</p>", "YouTube Kids", "影音", Decimal("149.00"), "msg-gp-lbl-p-zh"),
+        ("YouTube Music\nPrice: NT$149\nBilling date: 2026-12-16", "YouTube Music", "音樂", Decimal("149.00"), "msg-gp-lbl-music"),
+        ("YouTube TV\n金額 NT$2,500\nBilling date: 2026-12-16", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-lbl-amt"),
+        ("YouTube TV (1 mo.)\nPrice: NT$2,500\nBilling date: 2026-12-16", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-lbl-1mo"),
+    ]
+    for body, expected_name, expected_cat, expected_amt, msg_id in amount_label_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1
+        assert records[0].item_name == expected_name
+        assert records[0].category == expected_cat
+        assert records[0].amount == expected_amt
+
+    non_period_ad_cases = [
+        ("Try YouTube TV: YouTube Premium NT$199. Billing date: 2026-12-16.", "msg-gp-ad-colon"),
+        ("Try YouTube TV - YouTube Premium NT$199. Billing date: 2026-12-16.", "msg-gp-ad-dash"),
+        ("想看 YouTube TV？ YouTube Premium NT$199. Billing date: 2026-12-16.", "msg-gp-ad-zh-q"),
+    ]
+    for body, msg_id in non_period_ad_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1
+        assert records[0].item_name == "YouTube"
+        assert records[0].category == "影音"
+        assert records[0].amount == Decimal("199.00")
