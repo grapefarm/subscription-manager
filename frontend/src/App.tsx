@@ -32,6 +32,7 @@ import {
   createSampleReceipt,
   dismissReceipt,
   fetchPendingReceipts,
+  type ConfirmReceiptOptions,
   type ParsedReceipt,
 } from './api/receipts';
 import { AnalyticsView } from './components/AnalyticsView';
@@ -371,17 +372,17 @@ export default function App() {
     }
   }
 
-  async function handleConfirmReceipt(id: string) {
+  async function handleConfirmReceipt(id: string, options: ConfirmReceiptOptions) {
     const currentAuth = loadStoredAuth() ?? auth;
     if (!currentAuth) return;
 
     setReceiptSubmittingId(id);
     try {
-      const result = await confirmReceipt(id, currentAuth, setAuth);
+      const result = await confirmReceipt(id, options, currentAuth, setAuth);
       await reloadDashboard(loadStoredAuth() ?? currentAuth);
       showToast(
         result.mergedWithExisting
-          ? `已確認「${result.subscription.name}」並比對既有訂閱`
+          ? `已確認「${result.subscription.name}」並更新既有訂閱`
           : `已確認「${result.subscription.name}」並寫入訂閱清單`
       );
     } catch (err: unknown) {

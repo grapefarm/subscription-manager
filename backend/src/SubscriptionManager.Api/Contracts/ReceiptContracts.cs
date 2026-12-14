@@ -10,8 +10,12 @@ public sealed record ParsedReceiptDto(
     DateOnly? NextBillingDate,
     string GmailMessageId,
     string RawSnippet,
+    string Cycle,
+    string Category,
     string Status,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    Guid? MatchedSubscriptionId = null,
+    decimal? MatchedExistingAmount = null);
 
 public sealed record ConfirmReceiptRequest(
     string? Category = null,

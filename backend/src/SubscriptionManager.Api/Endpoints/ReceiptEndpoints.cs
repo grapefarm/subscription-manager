@@ -9,8 +9,7 @@ namespace SubscriptionManager.Api.Endpoints;
 
 public static class ReceiptEndpoints
 {
-    private static readonly HashSet<string> AllowedCategories =
-        ["影音", "音樂", "雲端", "工具", "遊戲", "其他"];
+    private static readonly SemaphoreSlim InMemoryConfirmLock = new(1, 1);
 
     public static void MapReceiptEndpoints(this IEndpointRouteBuilder app)
     {
@@ -47,12 +46,25 @@ public static class ReceiptEndpoints
                 }
             }
 
-            var items = await query
+            var receipts = await query
                 .OrderByDescending(r => r.CreatedAt)
-                .Select(r => ToDto(r))
                 .ToListAsync(ct);
 
-            return Results.Ok(items);
+            var activeSubs = await db.Subscriptions
+                .Where(s => s.UserId == userId && !s.IsDeleted && s.Status == SubscriptionStatus.Active)
+                .ToListAsync(ct);
+
+            var activeByName = activeSubs
+                .GroupBy(s => s.Name.Trim().ToLowerInvariant())
+                .ToDictionary(g => g.Key, g => g.First());
+
+            var dtos = receipts.Select(r =>
+            {
+                activeByName.TryGetValue(r.ItemName.Trim().ToLowerInvariant(), out var matched);
+                return ToDto(r, matched?.Id, matched?.Amount);
+            }).ToList();
+
+            return Results.Ok(dtos);
         });
 
         group.MapPost("/sample", async (
@@ -84,6 +96,8 @@ public static class ReceiptEndpoints
                 NextBillingDate = nextDate,
                 GmailMessageId = $"sample-{Guid.NewGuid():N}",
                 RawSnippet = $"Spotify 扣款收據：Spotify Duo NT$198，下次扣款日 {nextDate:yyyy/MM/dd}。",
+                Cycle = SubscriptionCycle.Monthly,
+                Category = "音樂",
                 Status = ParsedReceiptStatus.Pending,
                 CreatedAt = DateTimeOffset.UtcNow
             };
@@ -106,122 +120,27 @@ public static class ReceiptEndpoints
                 return Results.Unauthorized();
             }
 
-            var receipt = await db.ParsedReceipts
-                .FirstOrDefaultAsync(r => r.Id == id && r.UserId == userId, ct);
-
-            if (receipt is null)
+            if (db.Database.IsRelational())
             {
-                return Results.NotFound();
-            }
-
-            if (receipt.Status != ParsedReceiptStatus.Pending)
-            {
-                return Results.BadRequest(new { message = "此收據已處理過。" });
-            }
-
-            var category = InferCategory(receipt.Provider, request?.Category);
-            if (!AllowedCategories.Contains(category))
-            {
-                return Results.BadRequest(new { message = "請選擇有效的分類。" });
-            }
-
-            var cycle = SubscriptionCycle.Monthly;
-            if (!string.IsNullOrWhiteSpace(request?.Cycle))
-            {
-                switch (request.Cycle.Trim().ToLowerInvariant())
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                var result = await ConfirmReceiptInternalAsync(id, userId, request, db, isRelational: true, ct);
+                if (result.Commit)
                 {
-                    case "monthly":
-                        cycle = SubscriptionCycle.Monthly;
-                        break;
-                    case "quarterly":
-                        cycle = SubscriptionCycle.Quarterly;
-                        break;
-                    case "yearly":
-                        cycle = SubscriptionCycle.Yearly;
-                        break;
-                    default:
-                        return Results.BadRequest(new { message = "扣款週期必須為 monthly、quarterly 或 yearly。" });
+                    await tx.CommitAsync(ct);
                 }
+                return result.HttpResult;
             }
 
-            var today = SubscriptionCalculator.GetTaipeiToday();
-            var now = DateTimeOffset.UtcNow;
-            var billingAnchor = receipt.NextBillingDate ?? receipt.BillingDate;
-            var billingDay = billingAnchor.Day;
-
-            var existing = await db.Subscriptions
-                .FirstOrDefaultAsync(s =>
-                    s.UserId == userId
-                    && !s.IsDeleted
-                    && s.Status == SubscriptionStatus.Active
-                    && (s.GmailMessageId == receipt.GmailMessageId
-                        || (s.Name.ToLower() == receipt.ItemName.Trim().ToLower()
-                            && s.Amount == receipt.Amount
-                            && s.BillingDay == billingDay)),
-                    ct);
-
-            Subscription subscription;
-            var merged = false;
-
-            if (existing is not null)
+            await InMemoryConfirmLock.WaitAsync(ct);
+            try
             {
-                existing.GmailMessageId ??= receipt.GmailMessageId;
-                existing.UpdatedAt = now;
-                subscription = existing;
-                merged = true;
+                var result = await ConfirmReceiptInternalAsync(id, userId, request, db, isRelational: false, ct);
+                return result.HttpResult;
             }
-            else
+            finally
             {
-                subscription = new Subscription
-                {
-                    UserId = userId,
-                    Name = receipt.ItemName.Trim(),
-                    Amount = decimal.Round(receipt.Amount, 2, MidpointRounding.AwayFromZero),
-                    Currency = receipt.Currency,
-                    Cycle = cycle,
-                    BillingDay = billingDay,
-                    BillingMonth = cycle == SubscriptionCycle.Yearly ? billingAnchor.Month : null,
-                    Category = category,
-                    Status = SubscriptionStatus.Active,
-                    RemindBeforeDays = 3,
-                    StartDate = receipt.BillingDate,
-                    Source = "gmail",
-                    GmailMessageId = receipt.GmailMessageId,
-                    CreatedAt = now,
-                    UpdatedAt = now
-                };
-                db.Subscriptions.Add(subscription);
+                InMemoryConfirmLock.Release();
             }
-
-            receipt.Status = ParsedReceiptStatus.Confirmed;
-            await db.SaveChangesAsync(ct);
-
-            var nextDate = SubscriptionCalculator.CalculateNextBillingDate(
-                subscription.Cycle,
-                subscription.BillingDay,
-                subscription.BillingMonth,
-                subscription.StartDate,
-                today);
-
-            var subDto = new SubscriptionDto(
-                subscription.Id,
-                subscription.Name,
-                subscription.Amount,
-                subscription.Currency,
-                subscription.Cycle.ToString().ToLowerInvariant(),
-                subscription.BillingDay,
-                subscription.BillingMonth,
-                subscription.Category,
-                subscription.Status.ToString().ToLowerInvariant(),
-                subscription.RemindBeforeDays,
-                subscription.StartDate,
-                subscription.LastUsedDate,
-                SubscriptionCalculator.ToMonthlyEquivalent(subscription.Amount, subscription.Cycle),
-                nextDate,
-                nextDate.DayNumber - today.DayNumber,
-                SubscriptionCalculator.ToYearlySavings(subscription.Amount, subscription.Cycle));
-
-            return Results.Ok(new ConfirmReceiptResponse(ToDto(receipt), subDto, merged));
         });
 
         group.MapPost("/{id:guid}/dismiss", async (
@@ -245,7 +164,7 @@ public static class ReceiptEndpoints
 
             if (receipt.Status != ParsedReceiptStatus.Pending)
             {
-                return Results.BadRequest(new { message = "此收據已處理過。" });
+                return Results.Conflict(new { message = "此收據已處理過。" });
             }
 
             receipt.Status = ParsedReceiptStatus.Dismissed;
@@ -255,17 +174,167 @@ public static class ReceiptEndpoints
         });
     }
 
+    private static async Task<(IResult HttpResult, bool Commit)> ConfirmReceiptInternalAsync(
+        Guid id,
+        Guid userId,
+        ConfirmReceiptRequest? request,
+        ApplicationDbContext db,
+        bool isRelational,
+        CancellationToken ct)
+    {
+        var receipt = await db.ParsedReceipts
+            .FirstOrDefaultAsync(r => r.Id == id && r.UserId == userId, ct);
+
+        if (receipt is null)
+        {
+            return (Results.NotFound(), false);
+        }
+
+        if (receipt.Status != ParsedReceiptStatus.Pending)
+        {
+            return (Results.Conflict(new { message = "此收據已處理過。" }), false);
+        }
+
+        var category = !string.IsNullOrWhiteSpace(request?.Category)
+            ? request.Category.Trim()
+            : InferCategory(receipt.Provider, receipt.Category);
+        var cycleText = !string.IsNullOrWhiteSpace(request?.Cycle)
+            ? request.Cycle.Trim()
+            : receipt.Cycle.ToString().ToLowerInvariant();
+
+        var billingAnchor = receipt.NextBillingDate ?? receipt.BillingDate;
+        var billingDay = billingAnchor.Day;
+        int? billingMonth = cycleText.Equals("yearly", StringComparison.OrdinalIgnoreCase)
+            ? billingAnchor.Month
+            : null;
+
+        var validationError = SubscriptionEndpoints.ValidateRequest(
+            receipt.ItemName,
+            receipt.Amount,
+            receipt.Currency,
+            cycleText,
+            billingDay,
+            billingMonth,
+            category,
+            notesInput: null,
+            out var cycle,
+            out var normalizedCurrency,
+            out _);
+
+        if (validationError is not null)
+        {
+            return (Results.BadRequest(new { message = validationError }), false);
+        }
+
+        if (SubscriptionEndpoints.ValidateStartDate(receipt.BillingDate) is { } startDateError)
+        {
+            return (Results.BadRequest(new { message = startDateError }), false);
+        }
+
+        if (isRelational)
+        {
+            var updatedRows = await db.ParsedReceipts
+                .Where(r => r.Id == id && r.UserId == userId && r.Status == ParsedReceiptStatus.Pending)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, ParsedReceiptStatus.Confirmed), ct);
+
+            if (updatedRows == 0)
+            {
+                return (Results.Conflict(new { message = "此收據已處理過。" }), false);
+            }
+        }
+        else
+        {
+            receipt.Status = ParsedReceiptStatus.Confirmed;
+        }
+
+        var today = SubscriptionCalculator.GetTaipeiToday();
+        var now = DateTimeOffset.UtcNow;
+
+        var existing = await db.Subscriptions
+            .FirstOrDefaultAsync(s =>
+                s.UserId == userId
+                && !s.IsDeleted
+                && s.Status == SubscriptionStatus.Active
+                && s.Name.ToLower() == receipt.ItemName.Trim().ToLower(),
+                ct);
+
+        Subscription subscription;
+        var merged = false;
+
+        if (existing is not null)
+        {
+            existing.Amount = decimal.Round(receipt.Amount, 2, MidpointRounding.AwayFromZero);
+            existing.BillingDay = billingDay;
+            existing.GmailMessageId = receipt.GmailMessageId;
+            existing.UpdatedAt = now;
+            subscription = existing;
+            merged = true;
+        }
+        else
+        {
+            subscription = new Subscription
+            {
+                UserId = userId,
+                Name = receipt.ItemName.Trim(),
+                Amount = decimal.Round(receipt.Amount, 2, MidpointRounding.AwayFromZero),
+                Currency = normalizedCurrency,
+                Cycle = cycle,
+                BillingDay = billingDay,
+                BillingMonth = billingMonth,
+                Category = category,
+                Status = SubscriptionStatus.Active,
+                RemindBeforeDays = 3,
+                StartDate = receipt.BillingDate,
+                Source = "gmail",
+                GmailMessageId = receipt.GmailMessageId,
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+            db.Subscriptions.Add(subscription);
+        }
+
+        await db.SaveChangesAsync(ct);
+
+        var nextDate = SubscriptionCalculator.CalculateNextBillingDate(
+            subscription.Cycle,
+            subscription.BillingDay,
+            subscription.BillingMonth,
+            subscription.StartDate,
+            today);
+
+        var subDto = new SubscriptionDto(
+            subscription.Id,
+            subscription.Name,
+            subscription.Amount,
+            subscription.Currency,
+            subscription.Cycle.ToString().ToLowerInvariant(),
+            subscription.BillingDay,
+            subscription.BillingMonth,
+            subscription.Category,
+            subscription.Status.ToString().ToLowerInvariant(),
+            subscription.RemindBeforeDays,
+            subscription.StartDate,
+            subscription.LastUsedDate,
+            SubscriptionCalculator.ToMonthlyEquivalent(subscription.Amount, subscription.Cycle),
+            nextDate,
+            nextDate.DayNumber - today.DayNumber,
+            SubscriptionCalculator.ToYearlySavings(subscription.Amount, subscription.Cycle));
+
+        receipt.Status = ParsedReceiptStatus.Confirmed;
+        return (Results.Ok(new ConfirmReceiptResponse(ToDto(receipt), subDto, merged)), true);
+    }
+
     private static bool TryGetUserId(ClaimsPrincipal principal, out Guid userId)
     {
         var idClaim = principal.FindFirstValue(ClaimTypes.NameIdentifier);
         return Guid.TryParse(idClaim, out userId);
     }
 
-    private static string InferCategory(string provider, string? overrideCategory)
+    private static string InferCategory(string provider, string? currentCategory)
     {
-        if (!string.IsNullOrWhiteSpace(overrideCategory))
+        if (!string.IsNullOrWhiteSpace(currentCategory) && currentCategory != "其他")
         {
-            return overrideCategory.Trim();
+            return currentCategory.Trim();
         }
 
         return provider.Trim().ToLowerInvariant() switch
@@ -277,7 +346,10 @@ public static class ReceiptEndpoints
         };
     }
 
-    private static ParsedReceiptDto ToDto(ParsedReceipt r) =>
+    private static ParsedReceiptDto ToDto(
+        ParsedReceipt r,
+        Guid? matchedSubscriptionId = null,
+        decimal? matchedExistingAmount = null) =>
         new(
             r.Id,
             r.Provider,
@@ -288,6 +360,10 @@ public static class ReceiptEndpoints
             r.NextBillingDate,
             r.GmailMessageId,
             r.RawSnippet,
+            r.Cycle.ToString().ToLowerInvariant(),
+            r.Category,
             r.Status.ToString().ToLowerInvariant(),
-            r.CreatedAt);
+            r.CreatedAt,
+            matchedSubscriptionId,
+            matchedExistingAmount);
 }

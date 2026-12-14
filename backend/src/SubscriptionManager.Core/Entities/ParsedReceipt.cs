@@ -19,6 +19,8 @@ public sealed class ParsedReceipt
     public DateOnly? NextBillingDate { get; set; }
     public string GmailMessageId { get; set; } = string.Empty;
     public string RawSnippet { get; set; } = string.Empty;
+    public SubscriptionCycle Cycle { get; set; } = SubscriptionCycle.Monthly;
+    public string Category { get; set; } = "其他";
     public ParsedReceiptStatus Status { get; set; } = ParsedReceiptStatus.Pending;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

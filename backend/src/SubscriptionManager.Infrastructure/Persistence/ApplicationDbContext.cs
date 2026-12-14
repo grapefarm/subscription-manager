@@ -43,14 +43,34 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
 
         builder.Entity<ParsedReceipt>(entity =>
         {
+            entity.ToTable("parsed_receipts");
             entity.HasKey(r => r.Id);
-            entity.Property(r => r.Provider).HasMaxLength(32).IsRequired();
-            entity.Property(r => r.ItemName).HasMaxLength(120).IsRequired();
-            entity.Property(r => r.Amount).HasPrecision(18, 2);
-            entity.Property(r => r.Currency).HasMaxLength(8).IsRequired();
-            entity.Property(r => r.GmailMessageId).HasMaxLength(128).IsRequired();
-            entity.Property(r => r.RawSnippet).HasMaxLength(500).IsRequired();
-            entity.Property(r => r.Status).HasConversion<string>().HasMaxLength(20);
+            entity.Property(r => r.Id).HasColumnName("id");
+            entity.Property(r => r.UserId).HasColumnName("user_id");
+            entity.Property(r => r.Provider).HasColumnName("provider").HasMaxLength(32).IsRequired();
+            entity.Property(r => r.ItemName).HasColumnName("item_name").HasMaxLength(120).IsRequired();
+            entity.Property(r => r.Amount).HasColumnName("amount").HasPrecision(18, 2);
+            entity.Property(r => r.Currency).HasColumnName("currency").HasMaxLength(8).IsRequired();
+            entity.Property(r => r.BillingDate).HasColumnName("billing_date");
+            entity.Property(r => r.NextBillingDate).HasColumnName("next_billing_date");
+            entity.Property(r => r.GmailMessageId).HasColumnName("gmail_message_id").HasMaxLength(128).IsRequired();
+            entity.Property(r => r.RawSnippet).HasColumnName("raw_snippet").HasMaxLength(500).IsRequired();
+            entity.Property(r => r.Cycle)
+                .HasColumnName("cycle")
+                .HasConversion(
+                    v => v.ToString().ToLowerInvariant(),
+                    v => Enum.Parse<SubscriptionCycle>(v, true))
+                .HasMaxLength(20)
+                .IsRequired();
+            entity.Property(r => r.Category).HasColumnName("category").HasMaxLength(32).IsRequired();
+            entity.Property(r => r.Status)
+                .HasColumnName("status")
+                .HasConversion(
+                    v => v.ToString().ToLowerInvariant(),
+                    v => Enum.Parse<ParsedReceiptStatus>(v, true))
+                .HasMaxLength(20)
+                .IsRequired();
+            entity.Property(r => r.CreatedAt).HasColumnName("created_at");
             entity.HasIndex(r => new { r.UserId, r.Status });
             entity.HasIndex(r => new { r.UserId, r.GmailMessageId, r.ItemName }).IsUnique();
         });

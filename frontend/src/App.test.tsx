@@ -112,8 +112,12 @@ let receiptItems: Array<{
   nextBillingDate: string | null;
   gmailMessageId: string;
   rawSnippet: string;
+  cycle: 'monthly' | 'quarterly' | 'yearly';
+  category: string;
   status: 'pending' | 'confirmed' | 'dismissed';
   createdAt: string;
+  matchedSubscriptionId?: string | null;
+  matchedExistingAmount?: number | null;
 }> = [];
 
 function buildSummary(): SubscriptionSummary {
@@ -811,6 +815,8 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
         nextBillingDate: '2027-01-14',
         gmailMessageId: 'msg-1',
         rawSnippet: 'Spotify 扣款收據 NT$198',
+        cycle: 'monthly',
+        category: '音樂',
         status: 'pending',
         createdAt: '2026-12-14T09:00:00Z',
       },
@@ -834,6 +840,39 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
     expect(screen.queryByText('有 1 封待確認收據')).not.toBeInTheDocument();
   });
 
+  it('shows price hike prompt when receipt matches existing active subscription', async () => {
+    receiptItems = [
+      {
+        id: 'r3',
+        provider: 'netflix',
+        itemName: 'Netflix',
+        amount: 490,
+        currency: 'TWD',
+        billingDate: '2026-12-15',
+        nextBillingDate: '2027-01-15',
+        gmailMessageId: 'msg-3',
+        rawSnippet: 'Netflix 漲價 NT$490',
+        cycle: 'monthly',
+        category: '影音',
+        status: 'pending',
+        createdAt: '2026-12-14T09:00:00Z',
+        matchedSubscriptionId: '1',
+        matchedExistingAmount: 390,
+      },
+    ];
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('有 1 封待確認收據')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '去確認' }));
+    expect(screen.getByText('NT$390 → NT$490，要更新嗎？')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '確認更新' })).toBeInTheDocument();
+  });
+
   it('dismisses pending receipt without changing monthly total', async () => {
     receiptItems = [
       {
@@ -846,6 +885,8 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
         nextBillingDate: '2027-01-14',
         gmailMessageId: 'msg-2',
         rawSnippet: 'Netflix 扣款收據 NT$100',
+        cycle: 'monthly',
+        category: '影音',
         status: 'pending',
         createdAt: '2026-12-14T09:00:00Z',
       },

@@ -1,3 +1,4 @@
+import type { SubscriptionCycle } from '../utils/format';
 import {
   authorizedFetch,
   parseErrorMessage,
@@ -15,8 +16,17 @@ export interface ParsedReceipt {
   nextBillingDate: string | null;
   gmailMessageId: string;
   rawSnippet: string;
+  cycle: SubscriptionCycle;
+  category: string;
   status: 'pending' | 'confirmed' | 'dismissed';
   createdAt: string;
+  matchedSubscriptionId?: string | null;
+  matchedExistingAmount?: number | null;
+}
+
+export interface ConfirmReceiptOptions {
+  category?: string;
+  cycle?: SubscriptionCycle;
 }
 
 export interface ConfirmReceiptResult {
@@ -38,13 +48,14 @@ export async function fetchPendingReceipts(
 
 export async function confirmReceipt(
   id: string,
+  options: ConfirmReceiptOptions,
   auth: AuthResponse,
   onAuthChanged: (next: AuthResponse | null) => void
 ): Promise<ConfirmReceiptResult> {
   const res = await authorizedFetch(`/api/receipts/${id}/confirm`, auth, onAuthChanged, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({}),
+    body: JSON.stringify(options),
   });
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res, '確認收據失敗。'));

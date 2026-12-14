@@ -113,6 +113,20 @@ public class ExportImportAndRemindersTests(TestWebApplicationFactory factory)
             ]));
         Assert.Equal(HttpStatusCode.BadRequest, maxDateResponse.StatusCode);
 
+        var maxCreatedAtResponse = await client.PostAsJsonAsync(
+            "/api/subscriptions/import",
+            new ImportSubscriptionsRequest([
+                new ExportedSubscriptionDto("Netflix", 390m, "TWD", "monthly", 15, null, "影音", "active", 3, new DateOnly(2026, 6, 1), null, null, new DateTimeOffset(9999, 12, 31, 0, 0, 0, TimeSpan.Zero))
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, maxCreatedAtResponse.StatusCode);
+
+        var minCreatedAtResponse = await client.PostAsJsonAsync(
+            "/api/subscriptions/import",
+            new ImportSubscriptionsRequest([
+                new ExportedSubscriptionDto("Netflix", 390m, "TWD", "monthly", 15, null, "影音", "active", 3, new DateOnly(2026, 6, 1), null, null, new DateTimeOffset(1, 1, 1, 0, 0, 0, TimeSpan.Zero))
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, minCreatedAtResponse.StatusCode);
+
         var list = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
         Assert.NotNull(list);
         Assert.Empty(list);

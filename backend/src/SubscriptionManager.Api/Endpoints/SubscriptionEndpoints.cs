@@ -16,10 +16,16 @@ public static class SubscriptionEndpoints
 
     private static readonly DateOnly MinStartDate = new(2000, 1, 1);
     private static readonly DateOnly MaxStartDate = new(2100, 12, 31);
+    private static readonly DateTimeOffset MinCreatedAt = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-    private static string? ValidateStartDate(DateOnly startDate) =>
+    internal static string? ValidateStartDate(DateOnly startDate) =>
         startDate < MinStartDate || startDate > MaxStartDate
             ? "開始日期無效。"
+            : null;
+
+    internal static string? ValidateTimestampRange(DateTimeOffset timestamp) =>
+        timestamp < MinCreatedAt || timestamp > DateTimeOffset.UtcNow.AddDays(1)
+            ? "建立時間超出有效範圍。"
             : null;
 
     public static void MapSubscriptionEndpoints(this IEndpointRouteBuilder app)
@@ -489,6 +495,16 @@ public static class SubscriptionEndpoints
                     return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{startDateError}" });
                 }
 
+                if (item.CreatedAt is { } createdAt && ValidateTimestampRange(createdAt) is { } createdAtError)
+                {
+                    return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{createdAtError}" });
+                }
+
+                if (item.UpdatedAt is { } updatedAt && ValidateTimestampRange(updatedAt) is { } updatedAtError)
+                {
+                    return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{updatedAtError}" });
+                }
+
                 prepared.Add(new Subscription
                 {
                     UserId = userId,
@@ -572,7 +588,7 @@ public static class SubscriptionEndpoints
         return Guid.TryParse(idClaim, out userId);
     }
 
-    private static string? ValidateRequest(
+    internal static string? ValidateRequest(
         string? name,
         decimal amount,
         string? currencyInput,

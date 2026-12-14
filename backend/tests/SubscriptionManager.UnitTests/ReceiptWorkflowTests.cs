@@ -1,7 +1,14 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using SubscriptionManager.Api.Contracts;
+using SubscriptionManager.Core.Constants;
+using SubscriptionManager.Core.Entities;
+using SubscriptionManager.Infrastructure.Identity;
+using SubscriptionManager.Infrastructure.Persistence;
 
 namespace SubscriptionManager.UnitTests;
 
@@ -96,5 +103,165 @@ public class ReceiptWorkflowTests(TestWebApplicationFactory factory)
         var bPending = await clientB.GetFromJsonAsync<List<ParsedReceiptDto>>("/api/receipts?status=pending");
         Assert.NotNull(bPending);
         Assert.Empty(bPending);
+    }
+
+    [Fact]
+    public async Task ConfirmReceipt_InvalidData_ReturnsBadRequestAndLeavesReceiptPending()
+    {
+        var client = await CreateRegisteredClientAsync();
+        var me = await client.GetFromJsonAsync<AuthUserDto>("/api/auth/me");
+        Assert.NotNull(me);
+
+        Guid badAmountId;
+        Guid badDateId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var r1 = new ParsedReceipt
+            {
+                UserId = me.Id,
+                Provider = "netflix",
+                ItemName = "Netflix",
+                Amount = -100m,
+                Currency = "TWD",
+                BillingDate = new DateOnly(2026, 12, 14),
+                GmailMessageId = $"bad-amt-{Guid.NewGuid():N}",
+                RawSnippet = "bad",
+                Cycle = SubscriptionCycle.Monthly,
+                Category = "影音",
+                Status = ParsedReceiptStatus.Pending
+            };
+            var r2 = new ParsedReceipt
+            {
+                UserId = me.Id,
+                Provider = "netflix",
+                ItemName = "Netflix",
+                Amount = 390m,
+                Currency = "TWD",
+                BillingDate = new DateOnly(9999, 12, 31),
+                GmailMessageId = $"bad-date-{Guid.NewGuid():N}",
+                RawSnippet = "bad date",
+                Cycle = SubscriptionCycle.Monthly,
+                Category = "影音",
+                Status = ParsedReceiptStatus.Pending
+            };
+            db.ParsedReceipts.AddRange(r1, r2);
+            await db.SaveChangesAsync();
+            badAmountId = r1.Id;
+            badDateId = r2.Id;
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync($"/api/receipts/{badAmountId}/confirm", new ConfirmReceiptRequest())).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync($"/api/receipts/{badDateId}/confirm", new ConfirmReceiptRequest())).StatusCode);
+
+        var subs = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(subs);
+        Assert.Empty(subs);
+    }
+
+    [Fact]
+    public async Task ConfirmReceipt_ConcurrentRequests_OnlyOneSucceedsOthersReturnConflict()
+    {
+        var client = await CreateRegisteredClientAsync();
+        var sampleResponse = await client.PostAsync("/api/receipts/sample", null);
+        var sample = await sampleResponse.Content.ReadFromJsonAsync<ParsedReceiptDto>();
+        Assert.NotNull(sample);
+
+        var tasks = Enumerable.Range(0, 8)
+            .Select(_ => client.PostAsJsonAsync($"/api/receipts/{sample.Id}/confirm", new ConfirmReceiptRequest()))
+            .ToArray();
+
+        var responses = await Task.WhenAll(tasks);
+
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(7, responses.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+
+        var subs = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(subs);
+        Assert.Single(subs);
+    }
+
+    [Fact]
+    public async Task ConfirmReceipt_PriceHike_UpdatesExistingSubscriptionInsteadOfDuplicating()
+    {
+        var client = await CreateRegisteredClientAsync();
+        var me = await client.GetFromJsonAsync<AuthUserDto>("/api/auth/me");
+        Assert.NotNull(me);
+
+        await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest("Netflix", 390m, "TWD", "monthly", 15, null, "影音", 3, new DateOnly(2026, 6, 1), "舊備註"));
+
+        Guid hikeReceiptId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var r = new ParsedReceipt
+            {
+                UserId = me.Id,
+                Provider = "netflix",
+                ItemName = "Netflix",
+                Amount = 490m,
+                Currency = "TWD",
+                BillingDate = new DateOnly(2026, 12, 15),
+                NextBillingDate = new DateOnly(2027, 1, 15),
+                GmailMessageId = $"hike-{Guid.NewGuid():N}",
+                RawSnippet = "Netflix 漲價通知 NT$490",
+                Cycle = SubscriptionCycle.Monthly,
+                Category = "影音",
+                Status = ParsedReceiptStatus.Pending
+            };
+            db.ParsedReceipts.Add(r);
+            await db.SaveChangesAsync();
+            hikeReceiptId = r.Id;
+        }
+
+        var pending = await client.GetFromJsonAsync<List<ParsedReceiptDto>>("/api/receipts?status=pending");
+        Assert.NotNull(pending);
+        Assert.Single(pending);
+        Assert.Equal(390m, pending[0].MatchedExistingAmount);
+
+        var confirmRes = await client.PostAsJsonAsync($"/api/receipts/{hikeReceiptId}/confirm", new ConfirmReceiptRequest());
+        Assert.Equal(HttpStatusCode.OK, confirmRes.StatusCode);
+        var confirmed = await confirmRes.Content.ReadFromJsonAsync<ConfirmReceiptResponse>();
+        Assert.NotNull(confirmed);
+        Assert.True(confirmed.MergedWithExisting);
+        Assert.Equal(490m, confirmed.Subscription.Amount);
+
+        var subs = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(subs);
+        Assert.Single(subs);
+        Assert.Equal(490m, subs[0].Amount);
+    }
+
+    [Fact]
+    public async Task DemoDailyReset_ClearsParsedReceiptsAndReminderLogs()
+    {
+        var client = factory.CreateClient();
+        var demoAuthRes = await client.PostAsync("/api/auth/demo", null);
+        var auth = await demoAuthRes.Content.ReadFromJsonAsync<AuthResponse>();
+        Assert.NotNull(auth);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+
+        await client.PostAsync("/api/receipts/sample", null);
+        var pendingBefore = await client.GetFromJsonAsync<List<ParsedReceiptDto>>("/api/receipts?status=pending");
+        Assert.NotNull(pendingBefore);
+        Assert.NotEmpty(pendingBefore);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var demoUser = await userManager.FindByEmailAsync(DemoAccountDefaults.Email);
+            Assert.NotNull(demoUser);
+            demoUser.LastDemoResetDate = DemoDataSeeder.GetTaipeiToday().AddDays(-1);
+            await userManager.UpdateAsync(demoUser);
+        }
+
+        await client.GetAsync("/api/subscriptions");
+
+        var pendingAfter = await client.GetFromJsonAsync<List<ParsedReceiptDto>>("/api/receipts?status=pending");
+        Assert.NotNull(pendingAfter);
+        Assert.Empty(pendingAfter);
     }
 }

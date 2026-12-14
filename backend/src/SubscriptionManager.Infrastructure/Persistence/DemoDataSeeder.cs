@@ -63,6 +63,28 @@ public static class DemoDataSeeder
         if (existing.Count > 0)
         {
             db.Subscriptions.RemoveRange(existing);
+        }
+
+        var existingReceipts = await db.ParsedReceipts
+            .Where(r => r.UserId == user.Id)
+            .ToListAsync(cancellationToken);
+
+        if (existingReceipts.Count > 0)
+        {
+            db.ParsedReceipts.RemoveRange(existingReceipts);
+        }
+
+        var existingReminderLogs = await db.ReminderLogs
+            .Where(l => l.UserId == user.Id)
+            .ToListAsync(cancellationToken);
+
+        if (existingReminderLogs.Count > 0)
+        {
+            db.ReminderLogs.RemoveRange(existingReminderLogs);
+        }
+
+        if (existing.Count > 0 || existingReceipts.Count > 0 || existingReminderLogs.Count > 0)
+        {
             await db.SaveChangesAsync(cancellationToken);
         }
 

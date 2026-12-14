@@ -1,12 +1,14 @@
+import { useState } from 'react';
 import { CircleCheck, Inbox, X } from 'lucide-react';
-import type { ParsedReceipt } from '../api/receipts';
-import { formatCurrencyTwd } from '../utils/format';
+import type { ConfirmReceiptOptions, ParsedReceipt } from '../api/receipts';
+import { SUBSCRIPTION_CATEGORIES } from '../data/presetServices';
+import { formatCurrencyTwd, type SubscriptionCycle } from '../utils/format';
 
 interface ReceiptsModalProps {
   receipts: ParsedReceipt[];
   submittingId: string | null;
   onClose: () => void;
-  onConfirm: (id: string) => Promise<void>;
+  onConfirm: (id: string, options: ConfirmReceiptOptions) => Promise<void>;
   onDismiss: (id: string) => Promise<void>;
 }
 
@@ -17,6 +19,19 @@ export function ReceiptsModal({
   onConfirm,
   onDismiss,
 }: ReceiptsModalProps) {
+  const [edits, setEdits] = useState<
+    Record<string, { cycle: SubscriptionCycle; category: string }>
+  >({});
+
+  function getSelection(receipt: ParsedReceipt) {
+    return (
+      edits[receipt.id] ?? {
+        cycle: receipt.cycle,
+        category: receipt.category,
+      }
+    );
+  }
+
   return (
     <div
       role="dialog"
@@ -51,6 +66,9 @@ export function ReceiptsModal({
           <ul className="space-y-3">
             {receipts.map((receipt) => {
               const busy = submittingId === receipt.id;
+              const selection = getSelection(receipt);
+              const isExisting = receipt.matchedExistingAmount != null;
+
               return (
                 <li
                   key={receipt.id}
@@ -71,9 +89,76 @@ export function ReceiptsModal({
                     </span>
                   </div>
 
+                  {isExisting && (
+                    <p className="text-body-sm font-medium text-warning bg-warning-bg px-3 py-2 rounded-md tabular-nums">
+                      {formatCurrencyTwd(receipt.matchedExistingAmount!, receipt.currency)} →{' '}
+                      {formatCurrencyTwd(receipt.amount, receipt.currency)}，要更新嗎？
+                    </p>
+                  )}
+
                   <p className="text-body-sm text-ink-secondary bg-surface-hover p-3 rounded-md">
                     {receipt.rawSnippet}
                   </p>
+
+                  {!isExisting && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor={`receipt-cycle-${receipt.id}`}
+                          className="block text-caption text-ink-secondary mb-1"
+                        >
+                          週期
+                        </label>
+                        <select
+                          id={`receipt-cycle-${receipt.id}`}
+                          value={selection.cycle}
+                          onChange={(e) =>
+                            setEdits((prev) => ({
+                              ...prev,
+                              [receipt.id]: {
+                                ...selection,
+                                cycle: e.target.value as SubscriptionCycle,
+                              },
+                            }))
+                          }
+                          className="w-full h-10 px-3 bg-surface border border-border rounded-md text-body-sm text-ink"
+                        >
+                          <option value="monthly">每月</option>
+                          <option value="quarterly">每季</option>
+                          <option value="yearly">每年</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor={`receipt-category-${receipt.id}`}
+                          className="block text-caption text-ink-secondary mb-1"
+                        >
+                          分類
+                        </label>
+                        <select
+                          id={`receipt-category-${receipt.id}`}
+                          value={selection.category}
+                          onChange={(e) =>
+                            setEdits((prev) => ({
+                              ...prev,
+                              [receipt.id]: {
+                                ...selection,
+                                category: e.target.value,
+                              },
+                            }))
+                          }
+                          className="w-full h-10 px-3 bg-surface border border-border rounded-md text-body-sm text-ink"
+                        >
+                          {SUBSCRIPTION_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-end gap-2">
                     <button
@@ -87,10 +172,10 @@ export function ReceiptsModal({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void onConfirm(receipt.id)}
+                      onClick={() => void onConfirm(receipt.id, selection)}
                       className="h-11 px-5 rounded-full bg-inverse hover:bg-inverse-hover text-ink-inverse text-label cursor-pointer disabled:opacity-60"
                     >
-                      {busy ? '寫入中...' : '確認寫入'}
+                      {busy ? '寫入中...' : isExisting ? '確認更新' : '確認寫入'}
                     </button>
                   </div>
                 </li>
