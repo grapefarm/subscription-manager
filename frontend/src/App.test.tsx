@@ -160,6 +160,77 @@ const server = setupServer(
   ),
   http.get(`${API_BASE}/api/subscriptions`, () => HttpResponse.json(dbItems)),
   http.get(`${API_BASE}/api/subscriptions/summary`, () => HttpResponse.json(buildSummary())),
+  http.get(`${API_BASE}/api/subscriptions/reminders`, () => HttpResponse.json([])),
+  http.get(`${API_BASE}/api/subscriptions/export`, () =>
+    HttpResponse.json({
+      version: 1,
+      exportedAt: '2026-12-14T09:00:00Z',
+      subscriptions: dbItems.map((s) => ({
+        name: s.name,
+        amount: s.amount,
+        currency: s.currency,
+        cycle: s.cycle,
+        billingDay: s.billingDay,
+        billingMonth: s.billingMonth,
+        category: s.category,
+        status: s.status,
+        remindBeforeDays: s.remindBeforeDays,
+        startDate: s.startDate,
+        lastUsedDate: s.lastUsedDate,
+        notes: notesMap[s.id] ?? null,
+      })),
+    })
+  ),
+  http.post(`${API_BASE}/api/subscriptions/import`, async ({ request }) => {
+    const body = (await request.json()) as {
+      subscriptions: Array<{
+        name: string;
+        amount: number;
+        currency: string;
+        cycle: 'monthly' | 'quarterly' | 'yearly';
+        billingDay: number;
+        billingMonth: number | null;
+        category: string;
+        status: 'active' | 'cancelled';
+        remindBeforeDays: number;
+        startDate: string;
+        lastUsedDate: string | null;
+        notes: string | null;
+      }>;
+    };
+    let importedCount = 0;
+    for (const item of body.subscriptions) {
+      const id = String(dbItems.length + 1);
+      notesMap[id] = item.notes ?? null;
+      dbItems = [
+        ...dbItems,
+        {
+          id,
+          name: item.name,
+          amount: item.amount,
+          currency: item.currency,
+          cycle: item.cycle,
+          billingDay: item.billingDay,
+          billingMonth: item.billingMonth,
+          category: item.category,
+          status: item.status,
+          remindBeforeDays: item.remindBeforeDays,
+          startDate: item.startDate,
+          lastUsedDate: item.lastUsedDate,
+          monthlyAverage: item.amount,
+          nextBillingDate: '2026-12-28',
+          daysUntilBilling: 14,
+          yearlySavings: item.amount * 12,
+        },
+      ];
+      importedCount++;
+    }
+    return HttpResponse.json({
+      importedCount,
+      skippedCount: 0,
+      totalCount: dbItems.length,
+    });
+  }),
   http.get(`${API_BASE}/api/subscriptions/:id`, ({ params }) => {
     const item = dbItems.find((s) => s.id === params.id);
     if (!item) return new HttpResponse(null, { status: 404 });
@@ -415,6 +486,12 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
         }
         return HttpResponse.json(buildSummary());
       }),
+      http.get(`${API_BASE}/api/subscriptions/reminders`, ({ request }) => {
+        if (request.headers.get('Authorization') === 'Bearer expired-token') {
+          return new HttpResponse(null, { status: 401 });
+        }
+        return HttpResponse.json([]);
+      }),
       http.post(`${API_BASE}/api/auth/refresh`, () =>
         HttpResponse.json({
           accessToken: 'new-access-token',
@@ -450,6 +527,7 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
     server.use(
       http.get(`${API_BASE}/api/subscriptions`, () => new HttpResponse(null, { status: 401 })),
       http.get(`${API_BASE}/api/subscriptions/summary`, () => new HttpResponse(null, { status: 401 })),
+      http.get(`${API_BASE}/api/subscriptions/reminders`, () => new HttpResponse(null, { status: 401 })),
       http.post(`${API_BASE}/api/auth/refresh`, () => new HttpResponse(null, { status: 401 }))
     );
 
@@ -551,5 +629,108 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
 
     expect(screen.getByText('NT$1,023')).toBeInTheDocument();
     expect(screen.getByText('NT$199（19.5%）')).toBeInTheDocument();
+  });
+
+  it('exports and imports JSON backup from Settings modal', async () => {
+    dbItems = [];
+    if (!URL.createObjectURL) {
+      URL.createObjectURL = () => 'blob:mock';
+    }
+    if (!URL.revokeObjectURL) {
+      URL.revokeObjectURL = () => {};
+    }
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$0')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+
+    const backupFile = new File(
+      [
+        JSON.stringify({
+          version: 1,
+          subscriptions: [
+            {
+              name: 'Netflix',
+              amount: 390,
+              currency: 'TWD',
+              cycle: 'monthly',
+              billingDay: 15,
+              billingMonth: null,
+              category: '影音',
+              status: 'active',
+              remindBeforeDays: 3,
+              startDate: '2026-06-01',
+              lastUsedDate: null,
+              notes: '還原測試',
+            },
+          ],
+        }),
+      ],
+      'backup.json',
+      { type: 'application/json' }
+    );
+    Object.defineProperty(backupFile, 'text', {
+      value: async () =>
+        JSON.stringify({
+          version: 1,
+          subscriptions: [
+            {
+              name: 'Netflix',
+              amount: 390,
+              currency: 'TWD',
+              cycle: 'monthly',
+              billingDay: 15,
+              billingMonth: null,
+              category: '影音',
+              status: 'active',
+              remindBeforeDays: 3,
+              startDate: '2026-06-01',
+              lastUsedDate: null,
+              notes: '還原測試',
+            },
+          ],
+        }),
+    });
+
+    fireEvent.change(screen.getByLabelText('匯入 JSON 備份'), {
+      target: { files: [backupFile] },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('已匯入 1 筆訂閱（略過 0 筆重複）')).toBeInTheDocument();
+    });
+    expect(screen.getAllByText('NT$390').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Netflix')).toBeInTheDocument();
+  });
+
+  it('displays due-soon reminder banner when reminders exist within 3 days', async () => {
+    server.use(
+      http.get(`${API_BASE}/api/subscriptions/reminders`, () =>
+        HttpResponse.json([
+          {
+            id: '1',
+            name: 'Netflix',
+            amount: 390,
+            currency: 'TWD',
+            nextBillingDate: '2026-12-13',
+            daysUntilBilling: 2,
+            remindBeforeDays: 3,
+          },
+        ])
+      )
+    );
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('即將扣款提醒（1 筆）')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Netflix · 2 天後')).toBeInTheDocument();
   });
 });
