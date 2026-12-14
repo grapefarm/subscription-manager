@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react';
-import { ChevronRight, Plus, Search, Wallet } from 'lucide-react';
+import { ChartColumn, ChevronRight, House, Plus, Search, Wallet } from 'lucide-react';
 import {
   fetchSubscriptions,
   loadStoredAuth,
@@ -22,6 +22,7 @@ import {
   updateSubscription,
   type SaveSubscriptionInput,
 } from './api/subscriptions';
+import { AnalyticsView } from './components/AnalyticsView';
 import { BottomQuickAddBar } from './components/BottomQuickAddBar';
 import { BrandBadge } from './components/BrandBadge';
 import { SearchCommandModal } from './components/SearchCommandModal';
@@ -52,7 +53,14 @@ export default function App() {
     monthlyTotal: 0,
     activeCount: 0,
     nextBilling: null,
+    categoryTotals: [],
+    monthlySeries: [],
+    hasMixedCycles: false,
+    monthOverMonthDelta: null,
   });
+  const [route, setRoute] = useState<'/' | '/analytics'>(() =>
+    window.location.pathname === '/analytics' ? '/analytics' : '/'
+  );
   const [loadingSubs, setLoadingSubs] = useState(false);
   const [subsError, setSubsError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'active' | 'cancelled'>('active');
@@ -86,9 +94,32 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    function handlePopState() {
+      setRoute(window.location.pathname === '/analytics' ? '/analytics' : '/');
+    }
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  function navigateTo(nextRoute: '/' | '/analytics') {
+    if (window.location.pathname !== nextRoute) {
+      window.history.pushState(null, '', nextRoute);
+    }
+    setRoute(nextRoute);
+  }
+
+  useEffect(() => {
     if (!authSessionKey) {
       setSubscriptions([]);
-      setSummary({ monthlyTotal: 0, activeCount: 0, nextBilling: null });
+      setSummary({
+        monthlyTotal: 0,
+        activeCount: 0,
+        nextBilling: null,
+        categoryTotals: [],
+        monthlySeries: [],
+        hasMixedCycles: false,
+        monthOverMonthDelta: null,
+      });
       return;
     }
 
@@ -221,7 +252,15 @@ export default function App() {
     saveStoredAuth(null);
     setAuth(null);
     setSubscriptions([]);
-    setSummary({ monthlyTotal: 0, activeCount: 0, nextBilling: null });
+    setSummary({
+      monthlyTotal: 0,
+      activeCount: 0,
+      nextBilling: null,
+      categoryTotals: [],
+      monthlySeries: [],
+      hasMixedCycles: false,
+      monthOverMonthDelta: null,
+    });
     setSelectedDetail(null);
     setFormOpen(false);
     setSearchOpen(false);
@@ -373,30 +412,61 @@ export default function App() {
       }}
     >
       <div className="max-w-[640px] mx-auto px-4 py-4 pb-24">
-        <header className="flex items-center justify-between pb-3 border-b border-border-subtle">
-          <div className="flex items-center gap-2 text-ink">
-            <Wallet size={20} strokeWidth={1.8} aria-hidden="true" />
-            <span className="font-serif text-h2 text-ink">訂閱管家</span>
+        <header className="pb-3 border-b border-border-subtle space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-ink">
+              <Wallet size={20} strokeWidth={1.8} aria-hidden="true" />
+              <span className="font-serif text-h2 text-ink">訂閱管家</span>
+            </div>
+
+            {auth && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(true)}
+                  aria-label="搜尋訂閱"
+                  className="inline-flex items-center justify-center w-11 h-11 rounded-full hover:bg-surface-hover text-ink-secondary cursor-pointer"
+                >
+                  <Search size={20} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="h-11 px-3 text-label text-primary hover:underline cursor-pointer"
+                >
+                  登出
+                </button>
+              </div>
+            )}
           </div>
 
           {auth && (
-            <div className="flex items-center gap-2">
+            <nav aria-label="主導覽" className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setSearchOpen(true)}
-                aria-label="搜尋訂閱"
-                className="inline-flex items-center justify-center w-11 h-11 rounded-full hover:bg-surface-hover text-ink-secondary cursor-pointer"
+                onClick={() => navigateTo('/')}
+                className={`inline-flex items-center gap-1.5 h-11 px-4 rounded-full text-label cursor-pointer ${
+                  route === '/'
+                    ? 'bg-surface-subtle text-ink'
+                    : 'text-ink-secondary hover:bg-surface-hover'
+                }`}
               >
-                <Search size={20} strokeWidth={1.8} aria-hidden="true" />
+                <House size={20} strokeWidth={1.8} aria-hidden="true" />
+                <span>總覽</span>
               </button>
               <button
                 type="button"
-                onClick={handleLogout}
-                className="h-11 px-3 text-label text-primary hover:underline cursor-pointer"
+                onClick={() => navigateTo('/analytics')}
+                className={`inline-flex items-center gap-1.5 h-11 px-4 rounded-full text-label cursor-pointer ${
+                  route === '/analytics'
+                    ? 'bg-surface-subtle text-ink'
+                    : 'text-ink-secondary hover:bg-surface-hover'
+                }`}
               >
-                登出
+                <ChartColumn size={20} strokeWidth={1.8} aria-hidden="true" />
+                <span>支出分析</span>
               </button>
-            </div>
+            </nav>
           )}
         </header>
 
@@ -503,6 +573,19 @@ export default function App() {
                 </div>
               </form>
             </section>
+          </main>
+        ) : route === '/analytics' ? (
+          <main className="pt-2">
+            <AnalyticsView
+              summary={summary}
+              loading={loadingSubs}
+              onAddClick={() => {
+                setEditingItem(null);
+                setQuickDraft(null);
+                setFormError(null);
+                setFormOpen(true);
+              }}
+            />
           </main>
         ) : (
           <main className="pt-4">
@@ -690,7 +773,7 @@ export default function App() {
         )}
       </div>
 
-      {auth && <BottomQuickAddBar onQuickAdd={handleQuickAdd} />}
+      {auth && route === '/' && <BottomQuickAddBar onQuickAdd={handleQuickAdd} />}
 
       {contextMenu && (
         <div
