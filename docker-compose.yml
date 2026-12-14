@@ -30,5 +30,15 @@ services:
       postgres:
         condition: service_healthy
 
+  worker:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql://subman:subman_dev_password@postgres:5432/subscription_manager
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   postgres_data:

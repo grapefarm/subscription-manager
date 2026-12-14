@@ -66,7 +66,7 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
                     v => ParseCycleSafe(v))
                 .HasMaxLength(20)
                 .IsRequired();
-            entity.Property(r => r.Category).HasColumnName("category").HasMaxLength(32).IsRequired();
+            entity.Property(r => r.Category).HasColumnName("category").HasMaxLength(32).IsRequired(false);
             entity.Property(r => r.Status)
                 .HasColumnName("status")
                 .HasConversion(
@@ -88,12 +88,20 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
     }
 
     private static SubscriptionCycle ParseCycleSafe(string value) =>
-        Enum.TryParse<SubscriptionCycle>(value, true, out var parsed) && Enum.IsDefined(parsed)
-            ? parsed
-            : SubscriptionCycle.Monthly;
+        value?.Trim().ToLowerInvariant() switch
+        {
+            "monthly" => SubscriptionCycle.Monthly,
+            "quarterly" => SubscriptionCycle.Quarterly,
+            "yearly" => SubscriptionCycle.Yearly,
+            _ => SubscriptionCycle.Monthly
+        };
 
     private static ParsedReceiptStatus ParseStatusSafe(string value) =>
-        Enum.TryParse<ParsedReceiptStatus>(value, true, out var parsed) && Enum.IsDefined(parsed)
-            ? parsed
-            : ParsedReceiptStatus.Unknown;
+        value?.Trim().ToLowerInvariant() switch
+        {
+            "pending" => ParsedReceiptStatus.Pending,
+            "confirmed" => ParsedReceiptStatus.Confirmed,
+            "dismissed" => ParsedReceiptStatus.Dismissed,
+            _ => ParsedReceiptStatus.Unknown
+        };
 }

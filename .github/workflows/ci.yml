@@ -38,3 +38,33 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+
+  worker:
+    name: Worker (Python 3.13)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: subscription_manager_test
+          POSTGRES_USER: subman
+          POSTGRES_PASSWORD: subman_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -v
+        env:
+          TEST_DATABASE_URL: postgresql://subman:subman_test_password@localhost:5432/subscription_manager_test

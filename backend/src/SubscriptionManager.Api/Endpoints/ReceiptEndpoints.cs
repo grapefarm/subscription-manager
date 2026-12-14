@@ -57,12 +57,12 @@ public static class ReceiptEndpoints
                 .ToListAsync(ct);
 
             var activeByName = activeSubs
-                .GroupBy(s => s.Name.Trim().ToLowerInvariant())
+                .GroupBy(s => NormalizeSubscriptionName(s.Name))
                 .ToDictionary(g => g.Key, g => g.First());
 
             var dtos = receipts.Select(r =>
             {
-                activeByName.TryGetValue(r.ItemName.Trim().ToLowerInvariant(), out var matched);
+                activeByName.TryGetValue(NormalizeSubscriptionName(r.ItemName), out var matched);
                 return ToDto(r, matched?.Id, matched?.Amount);
             }).ToList();
 
@@ -200,11 +200,6 @@ public static class ReceiptEndpoints
             return (Results.BadRequest(new { message = "收據狀態無效。" }), false);
         }
 
-        if (receipt.Status == ParsedReceiptStatus.Unknown)
-        {
-            return (Results.BadRequest(new { message = "收據狀態無效。" }), false);
-        }
-
         if (receipt.Status != ParsedReceiptStatus.Pending)
         {
             return (Results.Conflict(new { message = "此收據已處理過。" }), false);
@@ -312,13 +307,13 @@ public static class ReceiptEndpoints
         var today = SubscriptionCalculator.GetTaipeiToday();
         var now = DateTimeOffset.UtcNow;
 
-        var existing = await db.Subscriptions
-            .FirstOrDefaultAsync(s =>
-                s.UserId == userId
-                && !s.IsDeleted
-                && s.Status == SubscriptionStatus.Active
-                && s.Name.ToLower() == receipt.ItemName.Trim().ToLower(),
-                ct);
+        var normalizedTarget = NormalizeSubscriptionName(receipt.ItemName);
+        var activeSubs = await db.Subscriptions
+            .Where(s => s.UserId == userId && !s.IsDeleted && s.Status == SubscriptionStatus.Active)
+            .ToListAsync(ct);
+
+        var existing = activeSubs
+            .FirstOrDefault(s => NormalizeSubscriptionName(s.Name) == normalizedTarget);
 
         Subscription subscription;
         var merged = false;
@@ -392,9 +387,27 @@ public static class ReceiptEndpoints
         return Guid.TryParse(idClaim, out userId);
     }
 
+    private static readonly HashSet<string> PlanSuffixTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "premium", "standard", "basic", "family", "duo", "student", "individual",
+        "plus", "pro", "plan", "方案", "個人", "家庭", "雙人", "學生", "高級", "標準", "基本"
+    };
+
+    private static string NormalizeSubscriptionName(string name)
+    {
+        var cleaned = name.Trim().Replace("+", " ");
+        var tokens = cleaned
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Where(t => !PlanSuffixTokens.Contains(t));
+        var joined = string.Concat(tokens).ToLowerInvariant();
+        return string.IsNullOrEmpty(joined)
+            ? name.Trim().ToLowerInvariant()
+            : joined;
+    }
+
     private static string InferCategory(string provider, string? currentCategory)
     {
-        if (!string.IsNullOrWhiteSpace(currentCategory) && currentCategory != "其他")
+        if (!string.IsNullOrWhiteSpace(currentCategory))
         {
             return currentCategory.Trim();
         }
