@@ -149,6 +149,14 @@ class ParsedReceiptRecord:
             raise ValueError("gmail_message_id cannot be empty")
 
 
+_CURRENCY_TOKEN = (
+    r"(?:NT\$|TWD|US\$|USD|JPY|EUR|¥|￥|\$|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?"
+)
+_TOTAL_AMOUNT_RE = re.compile(
+    rf"(?:grand\s+total|\btotal(?:\s+amount)?\b|\bamount\s+paid\b|\bbilled\b|總計|總金額|實付金額|合計|お支払い金額|請求金額)\s*[:：]?\s*({_CURRENCY_TOKEN})",
+    re.IGNORECASE,
+)
+
 _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("TWD", re.compile(r"(?:NT\$|TWD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
     ("JPY", re.compile(r"(?:¥|￥|JPY)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
@@ -157,8 +165,7 @@ _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
-def extract_amount_and_currency(text: str) -> tuple[Decimal, str] | None:
-    """Extract billing amount as Decimal and 3-letter ISO currency code."""
+def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
     for currency, pattern in _CURRENCY_PATTERNS:
         match = pattern.search(text)
         if match:
@@ -171,6 +178,25 @@ def extract_amount_and_currency(text: str) -> tuple[Decimal, str] | None:
                 return value, currency
             return None
     return None
+
+
+def extract_amount_and_currency(text: str) -> tuple[Decimal, str] | None:
+    """Extract billing amount as Decimal and 3-letter ISO currency code, prioritizing Total."""
+    for total_match in _TOTAL_AMOUNT_RE.finditer(text):
+        parsed = _match_currency_amount(total_match.group(1))
+        if parsed is not None:
+            return parsed
+    return _match_currency_amount(text)
+
+
+def extract_cycle(text: str, default: str = "monthly") -> str:
+    """Detect billing cycle from TW/EN/JP keywords, defaulting to monthly."""
+    lower = text.lower()
+    if re.search(r"(年繳|年額|年間|annual|yearly|per\s+year|/\s*year|/\s*yr|1\s*year)", lower):
+        return "yearly"
+    if re.search(r"(季繳|quarterly|per\s+quarter|/\s*quarter)", lower):
+        return "quarterly"
+    return default
 
 
 _DATE_FRAGMENT = (

@@ -21,6 +21,19 @@ def _parse_optional_iso_date(raw: Any) -> date | None:
         return None
 
 
+def _dedup_batch_records(records: list[ParsedReceiptRecord]) -> list[ParsedReceiptRecord]:
+    """Deduplicate cross-provider overlaps (e.g. YouTube + Google Play for same charge)."""
+    seen: set[tuple[str, object, object]] = set()
+    unique: list[ParsedReceiptRecord] = []
+    for rec in records:
+        key = (rec.item_name.strip().lower(), rec.amount, rec.billing_date)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(rec)
+    return unique
+
+
 def process_messages(messages: list[Any]) -> list[ParsedReceiptRecord]:
     """Parse raw email payloads into normalized pending receipt records, skipping malformed items."""
     parsed: list[ParsedReceiptRecord] = []
@@ -42,7 +55,7 @@ def process_messages(messages: list[Any]) -> list[ParsedReceiptRecord]:
             parsed.extend(records)
         except Exception:
             continue
-    return parsed
+    return _dedup_batch_records(parsed)
 
 
 def main(argv: list[str] | None = None) -> int:
