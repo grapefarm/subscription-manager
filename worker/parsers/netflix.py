@@ -53,7 +53,7 @@ def parse_netflix_email(
                 currency=currency,
                 billing_date=billing_dt,
                 next_billing_date=next_billing_dt,
-                gmail_message_id=gmail_message_id.strip()[:128],
+                gmail_message_id=gmail_message_id.strip(),
                 raw_snippet=build_snippet(clean_subject, clean_body),
                 cycle="monthly",
                 category="影音",

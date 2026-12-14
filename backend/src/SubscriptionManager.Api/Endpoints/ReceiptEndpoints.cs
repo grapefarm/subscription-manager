@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using SubscriptionManager.Api.Contracts;
 using SubscriptionManager.Core.Entities;
@@ -254,7 +255,7 @@ public static class ReceiptEndpoints
 
         var category = !string.IsNullOrWhiteSpace(request?.Category)
             ? request.Category.Trim()
-            : InferCategory(receipt.Provider, receipt.Category);
+            : InferCategory(receipt.Provider, receipt.ItemName, receipt.Category);
         var cycleText = !string.IsNullOrWhiteSpace(request?.Cycle)
             ? request.Cycle.Trim()
             : receipt.Cycle.ToString().ToLowerInvariant();
@@ -387,29 +388,67 @@ public static class ReceiptEndpoints
         return Guid.TryParse(idClaim, out userId);
     }
 
+    private static readonly Regex AttachedPlanSuffixRegex = new(
+        @"(?:\d+\s*(?:gb|tb)|(?:個人|家庭|雙人|學生|高級|標準|基本)?方案|個人|家庭|雙人|學生|高級|標準|基本|年繳|年額|月繳|季繳|annual|yearly|monthly|quarterly)$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private static readonly HashSet<string> PlanSuffixTokens = new(StringComparer.OrdinalIgnoreCase)
     {
         "premium", "standard", "basic", "family", "duo", "student", "individual",
-        "plus", "pro", "plan", "方案", "個人", "家庭", "雙人", "學生", "高級", "標準", "基本"
+        "plus", "pro", "plan", "annual", "yearly", "monthly", "quarterly",
+        "方案", "個人", "家庭", "雙人", "學生", "高級", "標準", "基本", "年繳", "年額", "月繳", "季繳"
     };
 
     private static string NormalizeSubscriptionName(string name)
     {
         var cleaned = name.Trim().Replace("+", " ");
+        cleaned = Regex.Replace(cleaned, @"\b\d+\s*(?:gb|tb)\b", " ", RegexOptions.IgnoreCase);
         var tokens = cleaned
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Where(t => !PlanSuffixTokens.Contains(t));
         var joined = string.Concat(tokens).ToLowerInvariant();
+        while (true)
+        {
+            var stripped = AttachedPlanSuffixRegex.Replace(joined, string.Empty);
+            if (stripped == joined || string.IsNullOrEmpty(stripped))
+            {
+                break;
+            }
+            joined = stripped;
+        }
+
         return string.IsNullOrEmpty(joined)
             ? name.Trim().ToLowerInvariant()
             : joined;
     }
 
-    private static string InferCategory(string provider, string? currentCategory)
+    private static string InferCategory(string provider, string itemName, string? currentCategory)
     {
         if (!string.IsNullOrWhiteSpace(currentCategory))
         {
             return currentCategory.Trim();
+        }
+
+        var normalizedItem = itemName.Trim().ToLowerInvariant();
+        if (normalizedItem.Contains("youtube music") || normalizedItem.Contains("spotify") || normalizedItem.Contains("apple music"))
+        {
+            return "音樂";
+        }
+        if (normalizedItem.Contains("netflix") || normalizedItem.Contains("youtube") || normalizedItem.Contains("apple tv") || normalizedItem.Contains("disney"))
+        {
+            return "影音";
+        }
+        if (normalizedItem.Contains("icloud") || normalizedItem.Contains("google one") || normalizedItem.Contains("dropbox"))
+        {
+            return "雲端";
+        }
+        if (normalizedItem.Contains("chatgpt") || normalizedItem.Contains("notion") || normalizedItem.Contains("github") || normalizedItem.Contains("microsoft 365"))
+        {
+            return "工具";
+        }
+        if (normalizedItem.Contains("arcade") || normalizedItem.Contains("xbox") || normalizedItem.Contains("playstation") || normalizedItem.Contains("nintendo"))
+        {
+            return "遊戲";
         }
 
         return provider.Trim().ToLowerInvariant() switch
@@ -435,7 +474,7 @@ public static class ReceiptEndpoints
             r.GmailMessageId,
             r.RawSnippet,
             r.Cycle.ToString().ToLowerInvariant(),
-            InferCategory(r.Provider, r.Category),
+            InferCategory(r.Provider, r.ItemName, r.Category),
             r.Status.ToString().ToLowerInvariant(),
             r.CreatedAt,
             matchedSubscriptionId,

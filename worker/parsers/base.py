@@ -109,6 +109,125 @@ def html_to_text(raw: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+class _TableRowHTMLParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.rows: list[list[str]] = []
+        self._in_row = False
+        self._in_cell = False
+        self._current_cells: list[str] = []
+        self._current_cell_parts: list[str] = []
+        self._ignored_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        lower = tag.lower()
+        if lower in _IGNORED_TAGS:
+            self._ignored_depth += 1
+            return
+        if self._ignored_depth > 0:
+            return
+        if lower == "tr":
+            self._in_row = True
+            self._current_cells = []
+        elif self._in_row and lower in {"td", "th"}:
+            self._in_cell = True
+            self._current_cell_parts = []
+        elif self._in_cell and lower in {"br", "div", "p"}:
+            self._current_cell_parts.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        lower = tag.lower()
+        if lower in _IGNORED_TAGS:
+            if self._ignored_depth > 0:
+                self._ignored_depth -= 1
+            return
+        if self._ignored_depth > 0:
+            return
+        if lower in {"td", "th"} and self._in_cell:
+            cell_text = re.sub(r"\s+", " ", html.unescape("".join(self._current_cell_parts))).strip()
+            if cell_text:
+                self._current_cells.append(cell_text)
+            self._in_cell = False
+            self._current_cell_parts = []
+        elif lower == "tr" and self._in_row:
+            if self._in_cell:
+                cell_text = re.sub(r"\s+", " ", html.unescape("".join(self._current_cell_parts))).strip()
+                if cell_text:
+                    self._current_cells.append(cell_text)
+                self._in_cell = False
+                self._current_cell_parts = []
+            if self._current_cells:
+                self.rows.append(self._current_cells)
+            self._in_row = False
+            self._current_cells = []
+        elif self._in_cell and lower in {"div", "p"}:
+            self._current_cell_parts.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if self._ignored_depth == 0 and self._in_cell:
+            self._current_cell_parts.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        if self._ignored_depth == 0 and self._in_cell:
+            self._current_cell_parts.append(html.unescape(f"&{name};"))
+
+    def handle_charref(self, name: str) -> None:
+        if self._ignored_depth == 0 and self._in_cell:
+            self._current_cell_parts.append(html.unescape(f"&#{name};"))
+
+
+def extract_html_table_cells(raw: str) -> list[list[str]]:
+    """Extract per-row cell lists from HTML <tr>/<td>/<th> tables using stdlib html.parser."""
+    if not raw or "<tr" not in raw.lower():
+        return []
+    parser = _TableRowHTMLParser()
+    parser.feed(raw)
+    parser.close()
+    return parser.rows
+
+
+def extract_html_table_rows(raw: str) -> list[str]:
+    """Extract normalized plain-text lines from HTML <tr> table rows using stdlib html.parser."""
+    return [" ".join(cells) for cells in extract_html_table_cells(raw)]
+
+
+SKIP_RECEIPT_ROW_RE = re.compile(
+    r"(?:\b(?:subtotal|tax|vat|gst|sales\s+tax|shipping|amount\s+paid|payment|total|"
+    r"grand\s+total|discount|billing\s+date|next\s+billing\s+date|order)\b"
+    r"|小計|稅金|稅額|營業稅|實付金額|總計|總金額|合計|折扣|扣款日|下次扣款日|訂單|消費稅|消費税|税)",
+    re.IGNORECASE,
+)
+
+_KNOWN_SERVICE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bicloud\b", re.IGNORECASE), "iCloud+"),
+    (re.compile(r"\bapple\s+music\b", re.IGNORECASE), "Apple Music"),
+    (re.compile(r"\bapple\s+tv\b", re.IGNORECASE), "Apple TV"),
+    (re.compile(r"\bapple\s+one\b", re.IGNORECASE), "Apple One"),
+    (re.compile(r"\bapple\s+arcade\b", re.IGNORECASE), "Apple Arcade"),
+    (re.compile(r"\byoutube\s+tv\b", re.IGNORECASE), "YouTube TV"),
+    (re.compile(r"\byoutube\s+kids\b", re.IGNORECASE), "YouTube Kids"),
+    (re.compile(r"\byoutube\s+music\b", re.IGNORECASE), "YouTube Music"),
+    (re.compile(r"\byoutube\b(?!\s+(?:tv|kids|music))", re.IGNORECASE), "YouTube"),
+    (re.compile(r"\bspotify\b", re.IGNORECASE), "Spotify"),
+    (re.compile(r"\bnetflix\b", re.IGNORECASE), "Netflix"),
+    (re.compile(r"\bgoogle\s+one\b", re.IGNORECASE), "Google One"),
+    (re.compile(r"\bchatgpt\b", re.IGNORECASE), "ChatGPT"),
+)
+
+
+def canonicalize_known_service(name: str) -> str | None:
+    """Second-layer service name normalization choosing earliest (then longest) match."""
+    best: tuple[int, int, str] | None = None
+    for pattern, canonical in _KNOWN_SERVICE_PATTERNS:
+        match = pattern.search(name)
+        if match is None:
+            continue
+        candidate = (match.start(), -len(canonical), canonical)
+        if best is None or candidate < best:
+            best = candidate
+    return best[2] if best is not None else None
+
+
 @dataclass(frozen=True, slots=True)
 class ParsedReceiptRecord:
     """Normalized receipt record targeting the shared parsed_receipts table."""
@@ -149,6 +268,14 @@ class ParsedReceiptRecord:
             raise ValueError("gmail_message_id cannot be empty")
 
 
+_CURRENCY_TOKEN = (
+    r"(?:NT\$|TWD|US\$|USD|JPY|EUR|¥|￥|\$|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?"
+)
+_TOTAL_AMOUNT_RE = re.compile(
+    rf"(?:grand\s+total|\btotal(?:\s+amount)?\b|\bamount\s+paid\b|\bbilled\b|總計|總金額|實付金額|合計|お支払い金額|請求金額)\s*[:：]?\s*({_CURRENCY_TOKEN})",
+    re.IGNORECASE,
+)
+
 _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("TWD", re.compile(r"(?:NT\$|TWD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
     ("JPY", re.compile(r"(?:¥|￥|JPY)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
@@ -157,8 +284,7 @@ _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
-def extract_amount_and_currency(text: str) -> tuple[Decimal, str] | None:
-    """Extract billing amount as Decimal and 3-letter ISO currency code."""
+def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
     for currency, pattern in _CURRENCY_PATTERNS:
         match = pattern.search(text)
         if match:
@@ -171,6 +297,25 @@ def extract_amount_and_currency(text: str) -> tuple[Decimal, str] | None:
                 return value, currency
             return None
     return None
+
+
+def extract_amount_and_currency(text: str) -> tuple[Decimal, str] | None:
+    """Extract billing amount as Decimal and 3-letter ISO currency code, prioritizing Total."""
+    for total_match in _TOTAL_AMOUNT_RE.finditer(text):
+        parsed = _match_currency_amount(total_match.group(1))
+        if parsed is not None:
+            return parsed
+    return _match_currency_amount(text)
+
+
+def extract_cycle(text: str, default: str = "monthly") -> str:
+    """Detect billing cycle from TW/EN/JP keywords, defaulting to monthly."""
+    lower = text.lower()
+    if re.search(r"(年繳|年額|年間|annual|yearly|per\s+year|/\s*year|/\s*yr|1\s*year)", lower):
+        return "yearly"
+    if re.search(r"(季繳|quarterly|per\s+quarter|/\s*quarter)", lower):
+        return "quarterly"
+    return default
 
 
 _DATE_FRAGMENT = (
@@ -274,3 +419,68 @@ def build_snippet(subject: str, body: str, limit: int = 500) -> str:
     combined = f"{clean_subject} — {clean_body}".strip(" —")
     collapsed = re.sub(r"\s+", " ", combined).strip()
     return collapsed[:limit]
+
+
+def infer_category_by_service(item_name: str, provider: str) -> str | None:
+    """Infer subscription category from service name first, falling back to provider."""
+    lower = item_name.strip().lower()
+    if any(k in lower for k in ("youtube music", "spotify", "apple music")):
+        return "音樂"
+    if any(k in lower for k in ("netflix", "youtube", "apple tv", "disney")):
+        return "影音"
+    if any(k in lower for k in ("icloud", "google one", "dropbox")):
+        return "雲端"
+    if any(k in lower for k in ("chatgpt", "notion", "github", "microsoft 365")):
+        return "工具"
+    if any(k in lower for k in ("arcade", "xbox", "playstation", "nintendo")):
+        return "遊戲"
+
+    prov = provider.strip().lower()
+    if prov in ("netflix", "youtube"):
+        return "影音"
+    if prov == "spotify":
+        return "音樂"
+    return None
+
+
+def merge_same_item_records(
+    records: list[ParsedReceiptRecord],
+    detail_lines_by_key: dict[str, list[str]] | None = None,
+) -> list[ParsedReceiptRecord]:
+    """Merge records with the same normalized item_name in one receipt by summing amounts."""
+    grouped: dict[str, list[ParsedReceiptRecord]] = {}
+    for rec in records:
+        grouped.setdefault(rec.item_name.lower(), []).append(rec)
+
+    merged: list[ParsedReceiptRecord] = []
+    for key, group in grouped.items():
+        if len(group) == 1:
+            merged.append(group[0])
+            continue
+
+        first = group[0]
+        total_amount = sum((r.amount for r in group), Decimal("0.00"))
+        if total_amount > MAX_AMOUNT:
+            continue
+
+        details = (detail_lines_by_key or {}).get(key)
+        snippet = " | ".join(details)[:500] if details else first.raw_snippet
+        try:
+            merged.append(
+                ParsedReceiptRecord(
+                    provider=first.provider,
+                    item_name=first.item_name,
+                    amount=total_amount,
+                    currency=first.currency,
+                    billing_date=first.billing_date,
+                    next_billing_date=first.next_billing_date,
+                    gmail_message_id=first.gmail_message_id,
+                    raw_snippet=snippet,
+                    cycle=first.cycle,
+                    category=first.category,
+                    status="pending",
+                )
+            )
+        except ValueError:
+            continue
+    return merged

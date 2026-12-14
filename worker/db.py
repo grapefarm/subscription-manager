@@ -57,16 +57,24 @@ def build_insert_params(user_id: UUID, record: ParsedReceiptRecord) -> dict[str,
     if record.cycle not in VALID_CYCLES:
         raise ValueError(f"Invalid cycle: {record.cycle}")
 
+    currency = record.currency.strip()
+    if not currency or len(currency) > 8:
+        raise ValueError(f"Invalid currency length: {currency!r}")
+
+    gmail_message_id = record.gmail_message_id.strip()
+    if not gmail_message_id or len(gmail_message_id) > 128:
+        raise ValueError(f"Invalid gmail_message_id length: {len(gmail_message_id)}")
+
     return {
         "id": uuid4(),
         "user_id": user_id,
         "provider": record.provider[:32],
         "item_name": record.item_name[:120],
         "amount": record.amount,
-        "currency": record.currency[:8],
+        "currency": currency,
         "billing_date": record.billing_date,
         "next_billing_date": record.next_billing_date,
-        "gmail_message_id": record.gmail_message_id[:128],
+        "gmail_message_id": gmail_message_id,
         "raw_snippet": record.raw_snippet[:500],
         "cycle": record.cycle,
         "category": record.category[:32] if record.category else None,
