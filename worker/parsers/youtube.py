@@ -18,15 +18,23 @@ _YOUTUBE_KEYWORDS = re.compile(
 )
 _ITEM_LINE_RE = re.compile(
     r"(?:item|品項|項目|訂閱項目|subscription|plan|方案)\s*[:：]\s*"
-    r"(YouTube\s+Music(?:\s+Premium)?|YouTube(?:\s+Premium(?:\s+Family)?)?)",
+    r"(YouTube\s+TV|YouTube\s+Kids|YouTube\s+Music(?:\s+Premium)?|"
+    r"YouTube(?:\s+Premium(?:\s+(?:Family|Lite|Student))?)?)",
     re.IGNORECASE,
 )
 
 
-def _is_youtube_music_receipt(clean_subject: str, clean_body: str) -> bool:
+def _infer_youtube_service(clean_subject: str, clean_body: str) -> tuple[str, str]:
     candidates = [clean_subject]
     candidates.extend(m.group(1) for m in _ITEM_LINE_RE.finditer(clean_body))
-    return any(re.search(r"youtube\s+music", text, re.IGNORECASE) for text in candidates)
+    for text in candidates:
+        if re.search(r"youtube\s+tv", text, re.IGNORECASE):
+            return "YouTube TV", "影音"
+        if re.search(r"youtube\s+kids", text, re.IGNORECASE):
+            return "YouTube Kids", "影音"
+        if re.search(r"youtube\s+music", text, re.IGNORECASE):
+            return "YouTube Music", "音樂"
+    return "YouTube", "影音"
 
 
 def parse_youtube_email(
@@ -56,9 +64,7 @@ def parse_youtube_email(
     if billing_dt is None:
         return []
 
-    is_music = _is_youtube_music_receipt(clean_subject, clean_body)
-    item_name = "YouTube Music" if is_music else "YouTube"
-    category = "音樂" if is_music else "影音"
+    item_name, category = _infer_youtube_service(clean_subject, clean_body)
     cycle = extract_cycle(combined, default="monthly")
 
     try:

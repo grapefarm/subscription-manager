@@ -799,3 +799,29 @@ def test_youtube_tv_and_youtube_kids_remain_separate_from_youtube() -> None:
     assert by_name["YouTube TV"].amount == Decimal("2500.00")
     assert by_name["YouTube Kids"].amount == Decimal("120.00")
     assert by_name["YouTube"].amount == Decimal("199.00")
+
+
+def test_youtube_sender_tv_and_kids_stay_distinct_from_youtube() -> None:
+    tv = parse_email_by_sender(
+        sender="YouTube <noreply@youtube.com>",
+        subject="Your YouTube TV receipt",
+        body="Billing date: 2026-12-15. Item: YouTube TV NT$2,500.",
+        gmail_message_id="msg-yt-sender-tv",
+    )
+    assert len(tv) == 1
+    assert tv[0].provider == "youtube"
+    assert tv[0].item_name == "YouTube TV"
+    assert tv[0].category == "影音"
+    assert tv[0].amount == Decimal("2500.00")
+
+    kids = parse_email_by_sender(
+        sender="YouTube <noreply@youtube.com>",
+        subject="Your YouTube receipt",
+        body="Billing date: 2026-12-15. Item: YouTube Kids NT$149.",
+        gmail_message_id="msg-yt-sender-kids",
+    )
+    assert len(kids) == 1
+    assert kids[0].provider == "youtube"
+    assert kids[0].item_name == "YouTube Kids"
+    assert kids[0].category == "影音"
+    assert kids[0].amount == Decimal("149.00")
