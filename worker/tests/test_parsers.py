@@ -1007,6 +1007,29 @@ def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> Non
     assert span_ad[0].amount == Decimal("199.00")
 
 
+def test_google_play_unlabeled_inline_span_service_names_two_pass() -> None:
+    cases = [
+        ("Your <span>YouTube TV</span> membership NT$2,500. Billing date: 2026-12-16.", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-span-1"),
+        ("Your <span>YouTube Kids</span> subscription NT$149. Billing date: 2026-12-16.", "YouTube Kids", "影音", Decimal("149.00"), "msg-gp-span-2"),
+        ('<p>Your <span style="font-weight:bold">YouTube Music</span> Premium NT$149</p><p>Billing date: 2026-12-16</p>', "YouTube Music", "音樂", Decimal("149.00"), "msg-gp-span-3"),
+        ("<span>YouTube</span> <span>TV</span> NT$2,500. Billing date: 2026-12-16.", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-span-4"),
+        ("<span>YouTube TV</span> <span>Base Plan</span> <span>NT$2,500</span><p>Billing date: 2026-12-16</p>", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-span-5"),
+        ("<span>Netflix</span> <span>Standard</span> <span>NT$390</span><p>Billing date: 2026-12-16</p>", "Netflix", "影音", Decimal("390.00"), "msg-gp-span-6"),
+        ("<span>Try YouTube TV</span> <span>YouTube Premium NT$199</span><p>Billing date: 2026-12-16</p>", "YouTube", "影音", Decimal("199.00"), "msg-gp-span-7"),
+    ]
+    for body, expected_name, expected_cat, expected_amt, msg_id in cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1
+        assert records[0].item_name == expected_name
+        assert records[0].category == expected_cat
+        assert records[0].amount == expected_amt
+
+
 def test_google_play_unlabeled_skips_amount_labels_and_splits_colon_dash_question_ads() -> None:
     amount_label_cases = [
         ("YouTube TV\nPrice: NT$2,500\nBilling date: 2026-12-16", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-lbl-nl-price"),
@@ -1051,6 +1074,29 @@ def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> Non
     assert span_ad[0].item_name == "YouTube"
     assert span_ad[0].category == "影音"
     assert span_ad[0].amount == Decimal("199.00")
+
+
+def test_google_play_unlabeled_inline_span_service_names_two_pass() -> None:
+    cases = [
+        ("Your <span>YouTube TV</span> membership NT$2,500. Billing date: 2026-12-16.", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-span-1"),
+        ("Your <span>YouTube Kids</span> subscription NT$149. Billing date: 2026-12-16.", "YouTube Kids", "影音", Decimal("149.00"), "msg-gp-span-2"),
+        ('<p>Your <span style="font-weight:bold">YouTube Music</span> Premium NT$149</p><p>Billing date: 2026-12-16</p>', "YouTube Music", "音樂", Decimal("149.00"), "msg-gp-span-3"),
+        ("<span>YouTube</span> <span>TV</span> NT$2,500. Billing date: 2026-12-16.", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-span-4"),
+        ("<span>YouTube TV</span> <span>Base Plan</span> <span>NT$2,500</span><p>Billing date: 2026-12-16</p>", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-span-5"),
+        ("<span>Netflix</span> <span>Standard</span> <span>NT$390</span><p>Billing date: 2026-12-16</p>", "Netflix", "影音", Decimal("390.00"), "msg-gp-span-6"),
+        ("<span>Try YouTube TV</span> <span>YouTube Premium NT$199</span><p>Billing date: 2026-12-16</p>", "YouTube", "影音", Decimal("199.00"), "msg-gp-span-7"),
+    ]
+    for body, expected_name, expected_cat, expected_amt, msg_id in cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1
+        assert records[0].item_name == expected_name
+        assert records[0].category == expected_cat
+        assert records[0].amount == expected_amt
 
     non_period_ad_cases = [
         ("Try YouTube TV: YouTube Premium NT$199. Billing date: 2026-12-16.", "msg-gp-ad-colon"),
@@ -1148,3 +1194,26 @@ def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> Non
     assert span_ad[0].item_name == "YouTube"
     assert span_ad[0].category == "影音"
     assert span_ad[0].amount == Decimal("199.00")
+
+
+def test_google_play_unlabeled_inline_span_service_names_two_pass() -> None:
+    cases = [
+        ("Your <span>YouTube TV</span> membership NT$2,500. Billing date: 2026-12-16.", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-span-1"),
+        ("Your <span>YouTube Kids</span> subscription NT$149. Billing date: 2026-12-16.", "YouTube Kids", "影音", Decimal("149.00"), "msg-gp-span-2"),
+        ('<p>Your <span style="font-weight:bold">YouTube Music</span> Premium NT$149</p><p>Billing date: 2026-12-16</p>', "YouTube Music", "音樂", Decimal("149.00"), "msg-gp-span-3"),
+        ("<span>YouTube</span> <span>TV</span> NT$2,500. Billing date: 2026-12-16.", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-span-4"),
+        ("<span>YouTube TV</span> <span>Base Plan</span> <span>NT$2,500</span><p>Billing date: 2026-12-16</p>", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-span-5"),
+        ("<span>Netflix</span> <span>Standard</span> <span>NT$390</span><p>Billing date: 2026-12-16</p>", "Netflix", "影音", Decimal("390.00"), "msg-gp-span-6"),
+        ("<span>Try YouTube TV</span> <span>YouTube Premium NT$199</span><p>Billing date: 2026-12-16</p>", "YouTube", "影音", Decimal("199.00"), "msg-gp-span-7"),
+    ]
+    for body, expected_name, expected_cat, expected_amt, msg_id in cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1
+        assert records[0].item_name == expected_name
+        assert records[0].category == expected_cat
+        assert records[0].amount == expected_amt
