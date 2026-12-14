@@ -257,4 +257,31 @@ public class SubscriptionCrudTests(TestWebApplicationFactory factory)
         Assert.Equal(5, resetList.Count);
         Assert.DoesNotContain(resetList, s => s.Name == "Temporary App");
     }
+
+    [Fact]
+    public async Task DemoSummary_ReturnsExpectedCategoryTotalsAndSingleMonthSeries()
+    {
+        var client = factory.CreateClient();
+        var demoAuthResponse = await client.PostAsync("/api/auth/demo", null);
+        Assert.Equal(HttpStatusCode.OK, demoAuthResponse.StatusCode);
+        var auth = await demoAuthResponse.Content.ReadFromJsonAsync<AuthResponse>();
+        Assert.NotNull(auth);
+
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+
+        var summary = await client.GetFromJsonAsync<SubscriptionSummaryDto>("/api/subscriptions/summary");
+        Assert.NotNull(summary);
+        Assert.Equal(1413.00m, summary.MonthlyTotal);
+        Assert.Equal(5, summary.ActiveCount);
+        Assert.True(summary.HasMixedCycles);
+        Assert.Single(summary.MonthlySeries);
+        Assert.Equal(1413.00m, summary.MonthlySeries[0].MonthlyAverage);
+        Assert.Null(summary.MonthOverMonthDelta);
+
+        Assert.Contains(summary.CategoryTotals, c => c.Category == "工具" && c.MonthlyAverage == 650.00m && c.Percentage == 46.0m);
+        Assert.Contains(summary.CategoryTotals, c => c.Category == "影音" && c.MonthlyAverage == 589.00m && c.Percentage == 41.7m);
+        Assert.Contains(summary.CategoryTotals, c => c.Category == "音樂" && c.MonthlyAverage == 149.00m && c.Percentage == 10.5m);
+        Assert.Contains(summary.CategoryTotals, c => c.Category == "雲端" && c.MonthlyAverage == 25.00m && c.Percentage == 1.8m);
+    }
 }

@@ -46,10 +46,25 @@ export interface NextBillingSummary {
   daysUntilBilling: number;
 }
 
+export interface CategoryTotal {
+  category: string;
+  monthlyAverage: number;
+  percentage: number;
+}
+
+export interface MonthlySeriesPoint {
+  month: string;
+  monthlyAverage: number;
+}
+
 export interface SubscriptionSummary {
   monthlyTotal: number;
   activeCount: number;
   nextBilling: NextBillingSummary | null;
+  categoryTotals: CategoryTotal[];
+  monthlySeries: MonthlySeriesPoint[];
+  hasMixedCycles: boolean;
+  monthOverMonthDelta: number | null;
 }
 
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000';

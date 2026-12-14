@@ -92,6 +92,85 @@ public static class SubscriptionCalculator
             .Where(s => !s.IsDeleted && s.Status == SubscriptionStatus.Active)
             .Sum(s => ToMonthlyEquivalent(s.Amount, s.Cycle));
 
+    public static IReadOnlyList<(string Category, decimal MonthlyAverage, decimal Percentage)> CalculateCategoryTotals(
+        IEnumerable<Subscription> subscriptions)
+    {
+        var active = subscriptions
+            .Where(s => !s.IsDeleted && s.Status == SubscriptionStatus.Active)
+            .ToList();
+
+        var total = active.Sum(s => ToMonthlyEquivalent(s.Amount, s.Cycle));
+
+        return active
+            .GroupBy(s => s.Category)
+            .Select(group =>
+            {
+                var sum = group.Sum(s => ToMonthlyEquivalent(s.Amount, s.Cycle));
+                var percentage = total > 0m
+                    ? decimal.Round((sum / total) * 100m, 1, MidpointRounding.AwayFromZero)
+                    : 0m;
+                return (Category: group.Key, MonthlyAverage: sum, Percentage: percentage);
+            })
+            .OrderByDescending(x => x.MonthlyAverage)
+            .ThenBy(x => x.Category, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    public static IReadOnlyList<(string Month, decimal MonthlyAverage)> CalculateMonthlySeries(
+        IEnumerable<Subscription> subscriptions,
+        DateOnly today)
+    {
+        var active = subscriptions
+            .Where(s => !s.IsDeleted && s.Status == SubscriptionStatus.Active)
+            .ToList();
+
+        if (active.Count == 0)
+        {
+            return [];
+        }
+
+        var taipeiOffset = TimeSpan.FromHours(8);
+        var createdMonths = active
+            .Select(s =>
+            {
+                var local = s.CreatedAt.ToOffset(taipeiOffset);
+                return new DateOnly(local.Year, local.Month, 1);
+            })
+            .ToList();
+
+        var startMonth = createdMonths.Min();
+        var currentMonth = new DateOnly(today.Year, today.Month, 1);
+        if (startMonth > currentMonth)
+        {
+            startMonth = currentMonth;
+        }
+
+        var series = new List<(string Month, decimal MonthlyAverage)>();
+        for (var cursor = startMonth; cursor <= currentMonth; cursor = cursor.AddMonths(1))
+        {
+            var monthSum = active
+                .Where(s =>
+                {
+                    var local = s.CreatedAt.ToOffset(taipeiOffset);
+                    return new DateOnly(local.Year, local.Month, 1) <= cursor;
+                })
+                .Sum(s => ToMonthlyEquivalent(s.Amount, s.Cycle));
+
+            series.Add((cursor.ToString("yyyy-MM"), monthSum));
+        }
+
+        return series;
+    }
+
+    public static bool HasMixedCycles(IEnumerable<Subscription> subscriptions)
+    {
+        var active = subscriptions
+            .Where(s => !s.IsDeleted && s.Status == SubscriptionStatus.Active)
+            .ToList();
+
+        return active.Count >= 2 && active.Select(s => s.Cycle).Distinct().Count() >= 2;
+    }
+
     public static int EstimateBillingCount(
         SubscriptionCycle cycle,
         DateOnly startDate,

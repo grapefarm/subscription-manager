@@ -70,6 +70,17 @@ public static class SubscriptionEndpoints
                 .ToListAsync(ct);
 
             var monthlyTotal = SubscriptionCalculator.CalculateMonthlyTotal(active);
+            var categoryTotals = SubscriptionCalculator.CalculateCategoryTotals(active)
+                .Select(c => new CategoryTotalDto(c.Category, c.MonthlyAverage, c.Percentage))
+                .ToList();
+            var monthlySeries = SubscriptionCalculator.CalculateMonthlySeries(active, today)
+                .Select(m => new MonthlySeriesPointDto(m.Month, m.MonthlyAverage))
+                .ToList();
+            var hasMixedCycles = SubscriptionCalculator.HasMixedCycles(active);
+            decimal? monthOverMonthDelta = monthlySeries.Count >= 2
+                ? monthlySeries[^1].MonthlyAverage - monthlySeries[^2].MonthlyAverage
+                : null;
+
             var next = active
                 .Select(s => new
                 {
@@ -91,7 +102,14 @@ public static class SubscriptionEndpoints
                     next.NextDate,
                     next.NextDate.DayNumber - today.DayNumber);
 
-            return Results.Ok(new SubscriptionSummaryDto(monthlyTotal, active.Count, nextDto));
+            return Results.Ok(new SubscriptionSummaryDto(
+                monthlyTotal,
+                active.Count,
+                nextDto,
+                categoryTotals,
+                monthlySeries,
+                hasMixedCycles,
+                monthOverMonthDelta));
         });
 
         group.MapGet("/{id:guid}", async (

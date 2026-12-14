@@ -107,6 +107,22 @@ function buildSummary(): SubscriptionSummary {
   const active = dbItems.filter((s) => s.status === 'active');
   const monthlyTotal = active.reduce((sum, s) => sum + s.monthlyAverage, 0);
   const first = active[0] ?? null;
+
+  const grouped = new Map<string, number>();
+  for (const item of active) {
+    grouped.set(item.category, (grouped.get(item.category) ?? 0) + item.monthlyAverage);
+  }
+  const categoryTotals = Array.from(grouped.entries())
+    .map(([category, monthlyAverage]) => ({
+      category,
+      monthlyAverage,
+      percentage: monthlyTotal > 0 ? Math.round((monthlyAverage / monthlyTotal) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => b.monthlyAverage - a.monthlyAverage);
+
+  const hasMixedCycles =
+    active.length >= 2 && new Set(active.map((s) => s.cycle)).size >= 2;
+
   return {
     monthlyTotal,
     activeCount: active.length,
@@ -120,6 +136,10 @@ function buildSummary(): SubscriptionSummary {
           daysUntilBilling: first.daysUntilBilling,
         }
       : null,
+    categoryTotals,
+    monthlySeries: active.length > 0 ? [{ month: '2026-12', monthlyAverage: monthlyTotal }] : [],
+    hasMixedCycles,
+    monthOverMonthDelta: null,
   };
 }
 
@@ -224,6 +244,7 @@ beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 
 beforeEach(() => {
   localStorage.clear();
+  window.history.replaceState(null, '', '/');
   dbItems = INITIAL_SUBSCRIPTIONS.map((s) => ({ ...s }));
   notesMap = {};
 });
@@ -439,5 +460,110 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
     });
 
     expect(localStorage.getItem('subman_auth')).toBeNull();
+  });
+
+  it('navigates to /analytics and renders pie + bar charts from backend /summary without home charts', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByLabelText('類別占比圓餅圖')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '支出分析' }));
+
+    expect(window.location.pathname).toBe('/analytics');
+    expect(screen.getByLabelText('類別占比圓餅圖')).toBeInTheDocument();
+    expect(screen.getByLabelText('每月支出長條圖')).toBeInTheDocument();
+    expect(screen.getByText('NT$650（46.0%）')).toBeInTheDocument();
+    expect(screen.getByText('NT$589（41.7%）')).toBeInTheDocument();
+    expect(screen.getByText('NT$149（10.5%）')).toBeInTheDocument();
+    expect(screen.getByText('NT$25（1.8%）')).toBeInTheDocument();
+    expect(screen.queryByText(/比上個月/)).not.toBeInTheDocument();
+  });
+
+  it('shows number cards without charts when only 1 active subscription exists', async () => {
+    dbItems = [INITIAL_SUBSCRIPTIONS[0]];
+    window.history.replaceState(null, '', '/analytics');
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('目前只有 1 筆訂閱，新增第 2 筆後就會顯示類別占比圖表。')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByLabelText('類別占比圓餅圖')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('每月支出長條圖')).not.toBeInTheDocument();
+  });
+
+  it('shows pie chart without bar chart when 2+ subscriptions share the same cycle', async () => {
+    dbItems = [INITIAL_SUBSCRIPTIONS[0], INITIAL_SUBSCRIPTIONS[1]];
+    window.history.replaceState(null, '', '/analytics');
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('類別占比圓餅圖')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByLabelText('每月支出長條圖')).not.toBeInTheDocument();
+  });
+
+  it('shows empty state without charts when 0 active subscriptions exist', async () => {
+    dbItems = [];
+    window.history.replaceState(null, '', '/analytics');
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '新增第一筆訂閱' })).toBeInTheDocument();
+    });
+
+    expect(screen.queryByLabelText('類別占比圓餅圖')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('每月支出長條圖')).not.toBeInTheDocument();
+  });
+
+  it('shows pie chart without bar chart when 2+ subscriptions share the same cycle', async () => {
+    dbItems = [INITIAL_SUBSCRIPTIONS[0], INITIAL_SUBSCRIPTIONS[1]];
+    window.history.replaceState(null, '', '/analytics');
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('類別占比圓餅圖')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByLabelText('每月支出長條圖')).not.toBeInTheDocument();
+  });
+
+  it('excludes cancelled subscriptions and updates /analytics after cancelling', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Netflix'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '我想取消這個訂閱' })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: '我想取消這個訂閱' }));
+    fireEvent.click(screen.getByRole('button', { name: '我已在官方取消' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,023')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '支出分析' }));
+
+    expect(screen.getByText('NT$1,023')).toBeInTheDocument();
+    expect(screen.getByText('NT$199（19.5%）')).toBeInTheDocument();
   });
 });
