@@ -127,6 +127,22 @@ public class ExportImportAndRemindersTests(TestWebApplicationFactory factory)
             ]));
         Assert.Equal(HttpStatusCode.BadRequest, minCreatedAtResponse.StatusCode);
 
+        var badUpdatedAtResponse = await client.PostAsJsonAsync(
+            "/api/subscriptions/import",
+            new ImportSubscriptionsRequest([
+                new ExportedSubscriptionDto("Netflix", 390m, "TWD", "monthly", 15, null, "影音", "active", 3, new DateOnly(2026, 6, 1), null, null, new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(9999, 12, 31, 0, 0, 0, TimeSpan.Zero))
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, badUpdatedAtResponse.StatusCode);
+        var badUpdatedAtBody = await badUpdatedAtResponse.Content.ReadAsStringAsync();
+        Assert.Contains("更新時間", badUpdatedAtBody);
+
+        var updatedBeforeCreatedResponse = await client.PostAsJsonAsync(
+            "/api/subscriptions/import",
+            new ImportSubscriptionsRequest([
+                new ExportedSubscriptionDto("Netflix", 390m, "TWD", "monthly", 15, null, "影音", "active", 3, new DateOnly(2026, 6, 1), null, null, new DateTimeOffset(2026, 6, 2, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero))
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, updatedBeforeCreatedResponse.StatusCode);
+
         var list = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
         Assert.NotNull(list);
         Assert.Empty(list);

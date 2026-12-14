@@ -93,6 +93,7 @@ export default function App() {
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [pendingReceipts, setPendingReceipts] = useState<ParsedReceipt[]>([]);
+  const [receiptsError, setReceiptsError] = useState<string | null>(null);
   const [receiptsOpen, setReceiptsOpen] = useState(false);
   const [receiptSubmittingId, setReceiptSubmittingId] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<SubscriptionDetail | null>(null);
@@ -108,16 +109,22 @@ export default function App() {
 
   const reloadDashboard = useCallback(async (currentAuth: AuthResponse) => {
     const latestAuth = loadStoredAuth() ?? currentAuth;
-    const [items, nextSummary, nextReminders, nextReceipts] = await Promise.all([
+    const [items, nextSummary, nextReminders] = await Promise.all([
       fetchSubscriptions(latestAuth, setAuth),
       fetchSubscriptionSummary(latestAuth, setAuth),
       fetchReminders(latestAuth, setAuth),
-      fetchPendingReceipts(latestAuth, setAuth),
     ]);
     setSubscriptions(items);
     setSummary(nextSummary);
     setReminders(nextReminders);
-    setPendingReceipts(nextReceipts);
+
+    try {
+      const nextReceipts = await fetchPendingReceipts(loadStoredAuth() ?? latestAuth, setAuth);
+      setPendingReceipts(nextReceipts);
+      setReceiptsError(null);
+    } catch (err: unknown) {
+      setReceiptsError(err instanceof Error ? err.message : '無法載入待確認收據');
+    }
   }, []);
 
   useEffect(() => {
@@ -163,6 +170,7 @@ export default function App() {
     let cancelled = false;
     setLoadingSubs(true);
     setSubsError(null);
+    setReceiptsError(null);
 
     Promise.all([
       fetchSubscriptions(currentAuth, (nextAuth) => {
@@ -174,16 +182,12 @@ export default function App() {
       fetchReminders(currentAuth, (nextAuth) => {
         if (!cancelled) setAuth(nextAuth);
       }),
-      fetchPendingReceipts(currentAuth, (nextAuth) => {
-        if (!cancelled) setAuth(nextAuth);
-      }),
     ])
-      .then(([items, nextSummary, nextReminders, nextReceipts]) => {
+      .then(([items, nextSummary, nextReminders]) => {
         if (!cancelled) {
           setSubscriptions(items);
           setSummary(nextSummary);
           setReminders(nextReminders);
-          setPendingReceipts(nextReceipts);
         }
       })
       .catch((err: unknown) => {
@@ -194,6 +198,20 @@ export default function App() {
       .finally(() => {
         if (!cancelled) {
           setLoadingSubs(false);
+        }
+      });
+
+    fetchPendingReceipts(currentAuth, (nextAuth) => {
+      if (!cancelled) setAuth(nextAuth);
+    })
+      .then((nextReceipts) => {
+        if (!cancelled) {
+          setPendingReceipts(nextReceipts);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setReceiptsError(err instanceof Error ? err.message : '無法載入待確認收據');
         }
       });
 
@@ -769,6 +787,15 @@ export default function App() {
                     {formatCurrencyTwd(nextBilling.amount, nextBilling.currency)}
                   </span>
                 </button>
+              )}
+
+              {receiptsError && (
+                <div
+                  role="alert"
+                  className="p-4 rounded-xl bg-danger-bg border border-border text-body-sm text-danger"
+                >
+                  {receiptsError}
+                </div>
               )}
 
               {pendingReceipts.length > 0 && (

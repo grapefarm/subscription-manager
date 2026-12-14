@@ -182,6 +182,90 @@ public class ReceiptWorkflowTests(TestWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task ConfirmAndDismiss_ConcurrentRequests_OnlyOneSucceedsAndStateIsConsistent()
+    {
+        var client = await CreateRegisteredClientAsync();
+        var sampleResponse = await client.PostAsync("/api/receipts/sample", null);
+        var sample = await sampleResponse.Content.ReadFromJsonAsync<ParsedReceiptDto>();
+        Assert.NotNull(sample);
+
+        var confirmTasks = Enumerable.Range(0, 5)
+            .Select(_ => client.PostAsJsonAsync($"/api/receipts/{sample.Id}/confirm", new ConfirmReceiptRequest()));
+        var dismissTasks = Enumerable.Range(0, 5)
+            .Select(_ => client.PostAsync($"/api/receipts/{sample.Id}/dismiss", null));
+
+        var responses = await Task.WhenAll(confirmTasks.Concat(dismissTasks));
+
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(9, responses.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+
+        var allReceipts = await client.GetFromJsonAsync<List<ParsedReceiptDto>>("/api/receipts");
+        Assert.NotNull(allReceipts);
+        var stored = Assert.Single(allReceipts);
+
+        var subs = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(subs);
+
+        if (stored.Status == "confirmed")
+        {
+            Assert.Single(subs);
+        }
+        else
+        {
+            Assert.Equal("dismissed", stored.Status);
+            Assert.Empty(subs);
+        }
+    }
+
+    [Fact]
+    public async Task GetReceipts_AppleAndGooglePlayWithoutCategory_InferOtherInsteadOfTools()
+    {
+        var client = await CreateRegisteredClientAsync();
+        var me = await client.GetFromJsonAsync<AuthUserDto>("/api/auth/me");
+        Assert.NotNull(me);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.ParsedReceipts.AddRange(
+                new ParsedReceipt
+                {
+                    UserId = me.Id,
+                    Provider = "apple",
+                    ItemName = "Apple One",
+                    Amount = 390m,
+                    Currency = "TWD",
+                    BillingDate = new DateOnly(2026, 12, 14),
+                    GmailMessageId = $"apple-{Guid.NewGuid():N}",
+                    RawSnippet = "Apple receipt",
+                    Cycle = SubscriptionCycle.Monthly,
+                    Category = "其他",
+                    Status = ParsedReceiptStatus.Pending
+                },
+                new ParsedReceipt
+                {
+                    UserId = me.Id,
+                    Provider = "google_play",
+                    ItemName = "Google Play Pass",
+                    Amount = 150m,
+                    Currency = "TWD",
+                    BillingDate = new DateOnly(2026, 12, 14),
+                    GmailMessageId = $"gp-{Guid.NewGuid():N}",
+                    RawSnippet = "Google Play receipt",
+                    Cycle = SubscriptionCycle.Monthly,
+                    Category = "其他",
+                    Status = ParsedReceiptStatus.Pending
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var pending = await client.GetFromJsonAsync<List<ParsedReceiptDto>>("/api/receipts?status=pending");
+        Assert.NotNull(pending);
+        Assert.Equal(2, pending.Count);
+        Assert.All(pending, r => Assert.Equal("其他", r.Category));
+    }
+
+    [Fact]
     public async Task ConfirmReceipt_PriceHike_UpdatesExistingSubscriptionInsteadOfDuplicating()
     {
         var client = await CreateRegisteredClientAsync();

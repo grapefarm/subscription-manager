@@ -89,10 +89,16 @@ export function ReceiptsModal({
                     </span>
                   </div>
 
-                  {isExisting && (
+                  {isExisting && receipt.matchedExistingAmount !== receipt.amount && (
                     <p className="text-body-sm font-medium text-warning bg-warning-bg px-3 py-2 rounded-md tabular-nums">
                       {formatCurrencyTwd(receipt.matchedExistingAmount!, receipt.currency)} →{' '}
                       {formatCurrencyTwd(receipt.amount, receipt.currency)}，要更新嗎？
+                    </p>
+                  )}
+
+                  {isExisting && receipt.matchedExistingAmount === receipt.amount && (
+                    <p className="text-body-sm text-ink-secondary bg-surface-subtle px-3 py-2 rounded-md tabular-nums">
+                      已偵測到既有使用中訂閱（{formatCurrencyTwd(receipt.amount, receipt.currency)}），確認更新扣款日？
                     </p>
                   )}
 
@@ -121,7 +127,7 @@ export function ReceiptsModal({
                               },
                             }))
                           }
-                          className="w-full h-10 px-3 bg-surface border border-border rounded-md text-body-sm text-ink"
+                          className="w-full h-11 px-3 bg-surface border border-border rounded-md text-body text-ink focus:outline-none focus:border-border-strong focus:ring-2 focus:ring-primary"
                         >
                           <option value="monthly">每月</option>
                           <option value="quarterly">每季</option>
@@ -148,7 +154,7 @@ export function ReceiptsModal({
                               },
                             }))
                           }
-                          className="w-full h-10 px-3 bg-surface border border-border rounded-md text-body-sm text-ink"
+                          className="w-full h-11 px-3 bg-surface border border-border rounded-md text-body text-ink focus:outline-none focus:border-border-strong focus:ring-2 focus:ring-primary"
                         >
                           {SUBSCRIPTION_CATEGORIES.map((cat) => (
                             <option key={cat} value={cat}>

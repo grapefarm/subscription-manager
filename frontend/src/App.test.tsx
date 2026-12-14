@@ -907,4 +907,53 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
     });
     expect(screen.getByText('NT$1,413')).toBeInTheDocument();
   });
+
+  it('keeps home totals and subscriptions visible when /api/receipts fails', async () => {
+    server.use(
+      http.get(`${API_BASE}/api/receipts`, () => new HttpResponse(null, { status: 500 }))
+    );
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('Netflix')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('無法載入待確認收據。');
+  });
+
+  it('does not show arrow price-change text when matched subscription has same amount', async () => {
+    receiptItems = [
+      {
+        id: 'r4',
+        provider: 'netflix',
+        itemName: 'Netflix',
+        amount: 390,
+        currency: 'TWD',
+        billingDate: '2026-12-15',
+        nextBillingDate: '2027-01-15',
+        gmailMessageId: 'msg-4',
+        rawSnippet: 'Netflix 扣款 NT$390',
+        cycle: 'monthly',
+        category: '影音',
+        status: 'pending',
+        createdAt: '2026-12-14T09:00:00Z',
+        matchedSubscriptionId: '1',
+        matchedExistingAmount: 390,
+      },
+    ];
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('有 1 封待確認收據')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '去確認' }));
+    expect(screen.queryByText(/→/)).not.toBeInTheDocument();
+    expect(screen.getByText('已偵測到既有使用中訂閱（NT$390），確認更新扣款日？')).toBeInTheDocument();
+  });
 });

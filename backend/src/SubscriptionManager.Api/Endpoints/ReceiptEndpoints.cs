@@ -46,9 +46,11 @@ public static class ReceiptEndpoints
                 }
             }
 
-            var receipts = await query
+            var receipts = (await query
                 .OrderByDescending(r => r.CreatedAt)
-                .ToListAsync(ct);
+                .ToListAsync(ct))
+                .Where(r => r.Status != ParsedReceiptStatus.Unknown)
+                .ToList();
 
             var activeSubs = await db.Subscriptions
                 .Where(s => s.UserId == userId && !s.IsDeleted && s.Status == SubscriptionStatus.Active)
@@ -154,24 +156,79 @@ public static class ReceiptEndpoints
                 return Results.Unauthorized();
             }
 
-            var receipt = await db.ParsedReceipts
-                .FirstOrDefaultAsync(r => r.Id == id && r.UserId == userId, ct);
-
-            if (receipt is null)
+            if (db.Database.IsRelational())
             {
-                return Results.NotFound();
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                var result = await DismissReceiptInternalAsync(id, userId, db, isRelational: true, ct);
+                if (result.Commit)
+                {
+                    await tx.CommitAsync(ct);
+                }
+                return result.HttpResult;
             }
 
-            if (receipt.Status != ParsedReceiptStatus.Pending)
+            await InMemoryConfirmLock.WaitAsync(ct);
+            try
             {
-                return Results.Conflict(new { message = "此收據已處理過。" });
+                var result = await DismissReceiptInternalAsync(id, userId, db, isRelational: false, ct);
+                return result.HttpResult;
             }
+            finally
+            {
+                InMemoryConfirmLock.Release();
+            }
+        });
+    }
 
+    private static async Task<(IResult HttpResult, bool Commit)> DismissReceiptInternalAsync(
+        Guid id,
+        Guid userId,
+        ApplicationDbContext db,
+        bool isRelational,
+        CancellationToken ct)
+    {
+        var receipt = await db.ParsedReceipts
+            .FirstOrDefaultAsync(r => r.Id == id && r.UserId == userId, ct);
+
+        if (receipt is null)
+        {
+            return (Results.NotFound(), false);
+        }
+
+        if (receipt.Status == ParsedReceiptStatus.Unknown)
+        {
+            return (Results.BadRequest(new { message = "收據狀態無效。" }), false);
+        }
+
+        if (receipt.Status == ParsedReceiptStatus.Unknown)
+        {
+            return (Results.BadRequest(new { message = "收據狀態無效。" }), false);
+        }
+
+        if (receipt.Status != ParsedReceiptStatus.Pending)
+        {
+            return (Results.Conflict(new { message = "此收據已處理過。" }), false);
+        }
+
+        if (isRelational)
+        {
+            var updatedRows = await db.ParsedReceipts
+                .Where(r => r.Id == id && r.UserId == userId && r.Status == ParsedReceiptStatus.Pending)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, ParsedReceiptStatus.Dismissed), ct);
+
+            if (updatedRows == 0)
+            {
+                return (Results.Conflict(new { message = "此收據已處理過。" }), false);
+            }
+        }
+        else
+        {
             receipt.Status = ParsedReceiptStatus.Dismissed;
             await db.SaveChangesAsync(ct);
+        }
 
-            return Results.Ok(ToDto(receipt));
-        });
+        receipt.Status = ParsedReceiptStatus.Dismissed;
+        return (Results.Ok(ToDto(receipt)), true);
     }
 
     private static async Task<(IResult HttpResult, bool Commit)> ConfirmReceiptInternalAsync(
@@ -188,6 +245,11 @@ public static class ReceiptEndpoints
         if (receipt is null)
         {
             return (Results.NotFound(), false);
+        }
+
+        if (receipt.Status == ParsedReceiptStatus.Unknown)
+        {
+            return (Results.BadRequest(new { message = "收據狀態無效。" }), false);
         }
 
         if (receipt.Status != ParsedReceiptStatus.Pending)
@@ -341,7 +403,6 @@ public static class ReceiptEndpoints
         {
             "netflix" or "youtube" => "影音",
             "spotify" => "音樂",
-            "apple" or "google_play" => "工具",
             _ => "其他"
         };
     }
@@ -361,7 +422,7 @@ public static class ReceiptEndpoints
             r.GmailMessageId,
             r.RawSnippet,
             r.Cycle.ToString().ToLowerInvariant(),
-            r.Category,
+            InferCategory(r.Provider, r.Category),
             r.Status.ToString().ToLowerInvariant(),
             r.CreatedAt,
             matchedSubscriptionId,

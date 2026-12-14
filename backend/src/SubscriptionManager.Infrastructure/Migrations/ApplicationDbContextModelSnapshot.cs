@@ -235,7 +235,12 @@ namespace SubscriptionManager.Infrastructure.Migrations
                     b.HasIndex("UserId", "GmailMessageId", "ItemName")
                         .IsUnique();
 
-                    b.ToTable("parsed_receipts", (string)null);
+                    b.ToTable("parsed_receipts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_parsed_receipts_cycle", "cycle IN ('monthly','quarterly','yearly')");
+
+                            t.HasCheckConstraint("CK_parsed_receipts_status", "status IN ('pending','confirmed','dismissed')");
+                        });
                 });
 
             modelBuilder.Entity("SubscriptionManager.Core.Entities.RefreshToken", b =>

@@ -4,7 +4,8 @@ public enum ParsedReceiptStatus
 {
     Pending,
     Confirmed,
-    Dismissed
+    Dismissed,
+    Unknown
 }
 
 public sealed class ParsedReceipt

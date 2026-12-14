@@ -23,9 +23,9 @@ public static class SubscriptionEndpoints
             ? "開始日期無效。"
             : null;
 
-    internal static string? ValidateTimestampRange(DateTimeOffset timestamp) =>
+    internal static string? ValidateTimestampRange(DateTimeOffset timestamp, string fieldLabel = "建立時間") =>
         timestamp < MinCreatedAt || timestamp > DateTimeOffset.UtcNow.AddDays(1)
-            ? "建立時間超出有效範圍。"
+            ? $"{fieldLabel}超出有效範圍。"
             : null;
 
     public static void MapSubscriptionEndpoints(this IEndpointRouteBuilder app)
@@ -495,14 +495,19 @@ public static class SubscriptionEndpoints
                     return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{startDateError}" });
                 }
 
-                if (item.CreatedAt is { } createdAt && ValidateTimestampRange(createdAt) is { } createdAtError)
+                if (item.CreatedAt is { } createdAt && ValidateTimestampRange(createdAt, "建立時間") is { } createdAtError)
                 {
                     return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{createdAtError}" });
                 }
 
-                if (item.UpdatedAt is { } updatedAt && ValidateTimestampRange(updatedAt) is { } updatedAtError)
+                if (item.UpdatedAt is { } updatedAt && ValidateTimestampRange(updatedAt, "更新時間") is { } updatedAtError)
                 {
                     return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{updatedAtError}" });
+                }
+
+                if (item.CreatedAt is { } c && item.UpdatedAt is { } u && u < c)
+                {
+                    return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：更新時間不可早於建立時間。" });
                 }
 
                 prepared.Add(new Subscription

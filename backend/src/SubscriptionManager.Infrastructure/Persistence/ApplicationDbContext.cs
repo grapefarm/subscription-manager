@@ -43,7 +43,11 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
 
         builder.Entity<ParsedReceipt>(entity =>
         {
-            entity.ToTable("parsed_receipts");
+            entity.ToTable("parsed_receipts", t =>
+            {
+                t.HasCheckConstraint("CK_parsed_receipts_cycle", "cycle IN ('monthly','quarterly','yearly')");
+                t.HasCheckConstraint("CK_parsed_receipts_status", "status IN ('pending','confirmed','dismissed')");
+            });
             entity.HasKey(r => r.Id);
             entity.Property(r => r.Id).HasColumnName("id");
             entity.Property(r => r.UserId).HasColumnName("user_id");
@@ -59,7 +63,7 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
                 .HasColumnName("cycle")
                 .HasConversion(
                     v => v.ToString().ToLowerInvariant(),
-                    v => Enum.Parse<SubscriptionCycle>(v, true))
+                    v => ParseCycleSafe(v))
                 .HasMaxLength(20)
                 .IsRequired();
             entity.Property(r => r.Category).HasColumnName("category").HasMaxLength(32).IsRequired();
@@ -67,7 +71,7 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
                 .HasColumnName("status")
                 .HasConversion(
                     v => v.ToString().ToLowerInvariant(),
-                    v => Enum.Parse<ParsedReceiptStatus>(v, true))
+                    v => ParseStatusSafe(v))
                 .HasMaxLength(20)
                 .IsRequired();
             entity.Property(r => r.CreatedAt).HasColumnName("created_at");
@@ -82,4 +86,14 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
             entity.HasIndex(l => l.UserId);
         });
     }
+
+    private static SubscriptionCycle ParseCycleSafe(string value) =>
+        Enum.TryParse<SubscriptionCycle>(value, true, out var parsed) && Enum.IsDefined(parsed)
+            ? parsed
+            : SubscriptionCycle.Monthly;
+
+    private static ParsedReceiptStatus ParseStatusSafe(string value) =>
+        Enum.TryParse<ParsedReceiptStatus>(value, true, out var parsed) && Enum.IsDefined(parsed)
+            ? parsed
+            : ParsedReceiptStatus.Unknown;
 }
