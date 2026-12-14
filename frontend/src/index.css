@@ -37,6 +37,13 @@
   --color-brand-icloud: #3693F3;
   --color-brand-chatgpt: #10A37F;
 
+  --color-chart-video: #17352B;
+  --color-chart-music: #5B7A68;
+  --color-chart-cloud: #9AB3A4;
+  --color-chart-tools: #D97706;
+  --color-chart-games: #3693F3;
+  --color-chart-other: #CC0000;
+
   --font-serif: "Noto Serif TC", "Songti TC", serif;
   --font-sans: "Noto Sans TC", system-ui, -apple-system, sans-serif;
   --text-display: 40px;
