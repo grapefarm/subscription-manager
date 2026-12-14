@@ -1032,7 +1032,7 @@ def test_google_play_unlabeled_colon_after_name_and_total_price_and_span_ads() -
         ("YouTube TV\nTotal Price: NT$2,500\nBilling date: 2026-12-16", "YouTube TV", "影音", "monthly", Decimal("2500.00"), "msg-gp-tot-price"),
         ("YouTube TV\nPrice: (1 mo.) NT$2,500\nBilling date: 2026-12-16", "YouTube TV", "影音", "monthly", Decimal("2500.00"), "msg-gp-price-1mo"),
         ("YouTube Premium - Family NT$479. Billing date: 2026-12-16.", "YouTube", "影音", "monthly", Decimal("479.00"), "msg-gp-prem-fam"),
-        ("<span>Try YouTube Music</span> YouTube Premium NT$199. Billing date: 2026-12-16.", "YouTube", "影音", "monthly", Decimal("199.00"), "msg-gp-span-ad"),
+        ("<span>Try YouTube Music.</span> YouTube Premium NT$199. Billing date: 2026-12-16.", "YouTube", "影音", "monthly", Decimal("199.00"), "msg-gp-span-ad"),
     ]
     for body, expected_name, expected_cat, expected_cycle, expected_amt, msg_id in cases:
         records = parse_email_by_sender(
@@ -1045,4 +1045,34 @@ def test_google_play_unlabeled_colon_after_name_and_total_price_and_span_ads() -
         assert records[0].item_name == expected_name
         assert records[0].category == expected_cat
         assert records[0].cycle == expected_cycle
+        assert records[0].amount == expected_amt
+
+
+def test_google_play_unlabeled_diverse_modifiers_parens_and_amount_first_fallback() -> None:
+    cases = [
+        ("YouTube TV (Base Plan) NT$2,500. Billing date: 2026-12-16.", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-reg-1"),
+        ("YouTube TV Base Plan NT$2,500. Billing date: 2026-12-16.", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-reg-2"),
+        ("YouTube TV（基本方案）NT$2,500. Billing date: 2026-12-16.", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-reg-3"),
+        ("YouTube TV 1 個月 NT$2,500. Billing date: 2026-12-16.", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-reg-4"),
+        ("YouTube TV membership NT$2,500. Billing date: 2026-12-16.", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-reg-5"),
+        ("YouTube Premium Family plan billed monthly NT$479. Billing date: 2026-12-16.", "YouTube", "影音", Decimal("479.00"), "msg-gp-reg-6"),
+        ("YouTube Premium for 1 month NT$199. Billing date: 2026-12-16.", "YouTube", "影音", Decimal("199.00"), "msg-gp-reg-7"),
+        ("ChatGPT Plus subscription renewal NT$650. Billing date: 2026-12-16.", "ChatGPT", "工具", Decimal("650.00"), "msg-gp-reg-8"),
+        ("訂單號碼：GPA.1，YouTube TV，NT$2,500，扣款日：2026-12-16", "YouTube TV", "影音", Decimal("2500.00"), "msg-gp-reg-9"),
+        ("YouTube Kids、NT$149，扣款日：2026-12-16", "YouTube Kids", "影音", Decimal("149.00"), "msg-gp-reg-10"),
+        ("YouTube Premium (try YouTube Music free) NT$199. Billing date: 2026-12-16.", "YouTube", "影音", Decimal("199.00"), "msg-gp-reg-11"),
+        ("YouTube Premium (watch YouTube TV) NT$199. Billing date: 2026-12-16.", "YouTube", "影音", Decimal("199.00"), "msg-gp-reg-12"),
+        ("Order GPA.1. NT$199 YouTube Premium. Billing date: 2026-12-16.", "YouTube", "影音", Decimal("199.00"), "msg-gp-reg-13"),
+        ("NT$650 ChatGPT Plus. Billing date: 2026-12-16.", "ChatGPT", "工具", Decimal("650.00"), "msg-gp-reg-14"),
+    ]
+    for body, expected_name, expected_cat, expected_amt, msg_id in cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1
+        assert records[0].item_name == expected_name
+        assert records[0].category == expected_cat
         assert records[0].amount == expected_amt
