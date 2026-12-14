@@ -3,136 +3,284 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 import json
+import os
 from pathlib import Path
 import sys
 from uuid import uuid4
+
+import psycopg
+import pytest
 
 WORKER_ROOT = Path(__file__).resolve().parents[1]
 if str(WORKER_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKER_ROOT))
 
-from db import INSERT_PENDING_RECEIPT_SQL, build_insert_params
+from db import (
+    INSERT_PENDING_RECEIPT_SQL,
+    build_insert_params,
+    insert_pending_receipts_batch,
+)
 from gmail_worker import main as worker_main, process_messages
-from parsers import parse_email_by_sender
+from parsers import ParsedReceiptRecord, parse_email_by_sender
 
 
-def test_parse_netflix_tw_receipt() -> None:
-    records = parse_email_by_sender(
+def test_parse_netflix_tw_en_jp_with_next_billing_date() -> None:
+    tw = parse_email_by_sender(
         sender="Netflix <info@account.netflix.com>",
         subject="您的 Netflix 付款收據",
-        body="感謝您使用 Netflix 標準方案。扣款日期：2026 年 12 月 15 日，金額 NT$390。",
+        body="感謝您使用 Netflix 標準方案。扣款日：2026 年 12 月 15 日，下次扣款日：2027 年 1 月 15 日，金額 NT$390。",
         gmail_message_id="msg-nf-tw-001",
     )
-
-    assert len(records) == 1
-    rec = records[0]
-    assert rec.provider == "netflix"
-    assert rec.item_name == "Netflix Standard"
-    assert isinstance(rec.amount, Decimal)
-    assert rec.amount == Decimal("390.00")
-    assert rec.currency == "TWD"
-    assert rec.billing_date == date(2026, 12, 15)
-    assert rec.cycle == "monthly"
-    assert rec.category == "影音"
-    assert rec.status == "pending"
-    assert len(rec.raw_snippet) <= 500
-
-
-def test_parse_netflix_en_receipt() -> None:
-    records = parse_email_by_sender(
+    en = parse_email_by_sender(
         sender="info@account.netflix.com",
         subject="Your Netflix billing receipt",
-        body="Your Netflix Premium membership was billed $22.99 on December 14, 2026.",
+        body="Netflix Premium billed $22.99. Billing date: December 14, 2026. Next billing date: January 14, 2027.",
         gmail_message_id="msg-nf-en-001",
     )
-
-    assert len(records) == 1
-    rec = records[0]
-    assert rec.provider == "netflix"
-    assert rec.item_name == "Netflix Premium"
-    assert rec.amount == Decimal("22.99")
-    assert rec.currency == "USD"
-    assert rec.billing_date == date(2026, 12, 14)
-    assert rec.status == "pending"
-
-
-def test_parse_netflix_jp_receipt() -> None:
-    records = parse_email_by_sender(
+    jp = parse_email_by_sender(
         sender="info@account.netflix.com",
         subject="Netflix お支払い領収書",
-        body="ベーシックプランのご請求金額 ¥890、請求日 2026/12/10。",
+        body="ベーシックプラン ¥890。請求日: 2026/12/10、次回請求日: 2027/01/10。",
         gmail_message_id="msg-nf-jp-001",
     )
 
-    assert len(records) == 1
-    rec = records[0]
-    assert rec.provider == "netflix"
-    assert rec.item_name == "Netflix Basic"
-    assert rec.amount == Decimal("890.00")
-    assert rec.currency == "JPY"
-    assert rec.billing_date == date(2026, 12, 10)
+    assert len(tw) == 1
+    assert tw[0].provider == "netflix"
+    assert tw[0].item_name == "Netflix"
+    assert "標準方案" in tw[0].raw_snippet
+    assert tw[0].amount == Decimal("390.00")
+    assert tw[0].currency == "TWD"
+    assert tw[0].billing_date == date(2026, 12, 15)
+    assert tw[0].next_billing_date == date(2027, 1, 15)
+    assert tw[0].category == "影音"
+    assert tw[0].status == "pending"
+
+    assert len(en) == 1
+    assert en[0].item_name == "Netflix"
+    assert en[0].amount == Decimal("22.99")
+    assert en[0].currency == "USD"
+    assert en[0].billing_date == date(2026, 12, 14)
+    assert en[0].next_billing_date == date(2027, 1, 14)
+
+    assert len(jp) == 1
+    assert jp[0].item_name == "Netflix"
+    assert jp[0].amount == Decimal("890.00")
+    assert jp[0].currency == "JPY"
+    assert jp[0].billing_date == date(2026, 12, 10)
+    assert jp[0].next_billing_date == date(2027, 1, 10)
 
 
-def test_parse_spotify_tw_and_en_and_jp_receipts() -> None:
+def test_parse_spotify_tw_en_jp_with_next_billing_date() -> None:
     tw = parse_email_by_sender(
         sender="Spotify <no-reply@spotify.com>",
         subject="Spotify 訂閱收據",
-        body="您的 Spotify 個人方案已於 2026-12-20 扣款 NT$149。",
+        body="您的 Spotify 個人方案扣款日期：2026-12-20，下次扣款日期：2027-01-20，金額 NT$149。",
         gmail_message_id="msg-sp-tw-001",
     )
     en = parse_email_by_sender(
         sender="no-reply@spotify.com",
         subject="Your Spotify receipt",
-        body="Spotify Family plan invoice for $19.99 on 2026-12-20.",
+        body="Spotify Family invoice $19.99. Billing date: 2026-12-20. Next billing date: 2027-01-20.",
         gmail_message_id="msg-sp-en-001",
     )
     jp = parse_email_by_sender(
         sender="no-reply@spotify.com",
         subject="Spotify 領収書",
-        body="Spotify 学割プランのお支払い ¥580 (2026年12月20日)。",
+        body="Spotify 学割プラン ¥580 請求日 2026年12月20日 次回請求日 2027年1月20日。",
         gmail_message_id="msg-sp-jp-001",
     )
 
     assert len(tw) == 1
     assert tw[0].provider == "spotify"
-    assert tw[0].item_name == "Spotify Premium"
+    assert tw[0].item_name == "Spotify"
     assert tw[0].amount == Decimal("149.00")
     assert tw[0].currency == "TWD"
+    assert tw[0].billing_date == date(2026, 12, 20)
+    assert tw[0].next_billing_date == date(2027, 1, 20)
     assert tw[0].category == "音樂"
-    assert tw[0].cycle == "monthly"
     assert tw[0].status == "pending"
 
     assert len(en) == 1
-    assert en[0].item_name == "Spotify Family"
+    assert en[0].item_name == "Spotify"
+    assert "Family" in en[0].raw_snippet
     assert en[0].amount == Decimal("19.99")
     assert en[0].currency == "USD"
+    assert en[0].billing_date == date(2026, 12, 20)
+    assert en[0].next_billing_date == date(2027, 1, 20)
 
     assert len(jp) == 1
-    assert jp[0].item_name == "Spotify Student"
+    assert jp[0].item_name == "Spotify"
     assert jp[0].amount == Decimal("580.00")
     assert jp[0].currency == "JPY"
+    assert jp[0].billing_date == date(2026, 12, 20)
+    assert jp[0].next_billing_date == date(2027, 1, 20)
+
+
+def test_date_edge_cases_31st_reversed_order_and_missing_next_billing_date() -> None:
+    day_31 = parse_email_by_sender(
+        sender="info@account.netflix.com",
+        subject="Netflix 收據",
+        body="扣款日：2026-12-31，下次扣款日：2027-01-31，金額 NT$390。",
+        gmail_message_id="msg-31st",
+    )
+    assert len(day_31) == 1
+    assert day_31[0].billing_date == date(2026, 12, 31)
+    assert day_31[0].next_billing_date == date(2027, 1, 31)
+
+    next_first = parse_email_by_sender(
+        sender="no-reply@spotify.com",
+        subject="Spotify 收據",
+        body="下次扣款日：2027-02-01，扣款日：2027-01-01，金額 NT$149。",
+        gmail_message_id="msg-next-first",
+    )
+    assert len(next_first) == 1
+    assert next_first[0].billing_date == date(2027, 1, 1)
+    assert next_first[0].next_billing_date == date(2027, 2, 1)
+
+    no_next = parse_email_by_sender(
+        sender="info@account.netflix.com",
+        subject="Netflix 收據",
+        body="2026-12-15 已扣款 NT$390。",
+        gmail_message_id="msg-no-next",
+    )
+    assert len(no_next) == 1
+    assert no_next[0].billing_date == date(2026, 12, 15)
+    assert no_next[0].next_billing_date is None
+
+
+def test_html_only_emails_split_tags_and_entities() -> None:
+    split_tags = parse_email_by_sender(
+        sender="info@account.netflix.com",
+        subject="<span>Netflix</span> 收據",
+        body=(
+            "<html><body><div><p>扣款日：2026-12-15</p>"
+            "<p>金額：<span>NT$</span><strong>390</strong></p>"
+            "<p>下次扣款日：2027-01-15</p></div></body></html>"
+        ),
+        gmail_message_id="msg-html-split",
+    )
+    assert len(split_tags) == 1
+    assert split_tags[0].amount == Decimal("390.00")
+    assert split_tags[0].currency == "TWD"
+    assert split_tags[0].billing_date == date(2026, 12, 15)
+    assert split_tags[0].next_billing_date == date(2027, 1, 15)
+    assert "<" not in split_tags[0].raw_snippet
+    assert ">" not in split_tags[0].raw_snippet
+
+    entity_email = parse_email_by_sender(
+        sender="no-reply@spotify.com",
+        subject="Your Spotify Receipt",
+        body="<div>Billing date: 2026-12-20<br/>Total: &#36;15.99</div>",
+        gmail_message_id="msg-html-entity",
+    )
+    assert len(entity_email) == 1
+    assert entity_email[0].amount == Decimal("15.99")
+    assert entity_email[0].currency == "USD"
+    assert "$15.99" in entity_email[0].raw_snippet
+
+
+def test_bad_emails_gracefully_skipped_without_raising() -> None:
+    # Missing date and no received_date -> must NOT fall back to date.today()
+    assert (
+        parse_email_by_sender(
+            sender="info@account.netflix.com",
+            subject="Netflix 收據",
+            body="金額 NT$390",
+            gmail_message_id="msg-no-date",
+        )
+        == []
+    )
+    # Out-of-range amount (> 999,999,999.99)
+    assert (
+        parse_email_by_sender(
+            sender="info@account.netflix.com",
+            subject="Netflix 收據",
+            body="2026-12-15 金額 NT$1000000000.00",
+            gmail_message_id="msg-huge-amt",
+        )
+        == []
+    )
+    # Out-of-range date (1999 / 2101)
+    assert (
+        parse_email_by_sender(
+            sender="info@account.netflix.com",
+            subject="Netflix 收據",
+            body="1999-12-31 金額 NT$390",
+            gmail_message_id="msg-old-date",
+        )
+        == []
+    )
+    # Empty gmail_message_id
+    assert (
+        parse_email_by_sender(
+            sender="info@account.netflix.com",
+            subject="Netflix 收據",
+            body="2026-12-15 金額 NT$390",
+            gmail_message_id="   ",
+        )
+        == []
+    )
+
+    with pytest.raises(ValueError):
+        ParsedReceiptRecord(
+            provider="netflix",
+            item_name="Netflix",
+            amount=Decimal("0.00"),
+            currency="TWD",
+            billing_date=date(2026, 12, 15),
+            gmail_message_id="msg-0",
+            raw_snippet="test",
+        )
+
+
+def test_process_messages_handles_non_dict_and_bad_received_date() -> None:
+    parsed = process_messages(
+        [
+            "not-a-dict",
+            123,
+            {
+                "sender": "info@account.netflix.com",
+                "subject": "Netflix 收據",
+                "body": "金額 NT$390",
+                "gmail_message_id": "msg-bad-recv-date",
+                "received_date": "not-a-date",
+            },
+            {
+                "sender": "no-reply@spotify.com",
+                "subject": "Spotify 收據",
+                "body": "2026-12-20 金額 NT$149",
+                "gmail_message_id": "msg-valid-after-bad",
+                "received_date": "invalid",
+            },
+        ]
+    )
+    assert len(parsed) == 1
+    assert parsed[0].gmail_message_id == "msg-valid-after-bad"
 
 
 def test_ignores_unrelated_sender_or_non_billing_email() -> None:
-    unrelated = parse_email_by_sender(
-        sender="newsletter@example.com",
-        subject="Weekly digest",
-        body="Here is your weekly update for NT$390.",
-        gmail_message_id="msg-other-001",
+    assert (
+        parse_email_by_sender(
+            sender="newsletter@example.com",
+            subject="Weekly digest",
+            body="Here is your weekly update for NT$390 on 2026-12-15.",
+            gmail_message_id="msg-other-001",
+        )
+        == []
     )
-    promo = parse_email_by_sender(
-        sender="info@account.netflix.com",
-        subject="Top 10 shows on Netflix this week",
-        body="Watch new releases tonight without any charge listed.",
-        gmail_message_id="msg-nf-promo-001",
+    assert (
+        parse_email_by_sender(
+            sender="info@account.netflix.com",
+            subject="Top 10 shows on Netflix this week",
+            body="Watch new releases tonight without any charge listed.",
+            gmail_message_id="msg-nf-promo-001",
+        )
+        == []
     )
-
-    assert unrelated == []
-    assert promo == []
 
 
 def test_raw_snippet_is_truncated_to_500_chars() -> None:
-    long_body = "扣款金額 NT$390 日期 2026-12-15 " + ("A" * 800)
+    long_body = "2026-12-15 扣款金額 NT$390 " + ("A" * 800)
     records = parse_email_by_sender(
         sender="info@account.netflix.com",
         subject="Netflix 收據",
@@ -185,12 +333,88 @@ def test_worker_cli_dry_run(tmp_path: Path, capsys) -> None:
         encoding="utf-8",
     )
 
-    parsed = process_messages(json.loads(sample_file.read_text(encoding="utf-8")))
-    assert len(parsed) == 2
-
     exit_code = worker_main(
         ["--user-id", str(uuid4()), "--input-json", str(sample_file), "--dry-run"]
     )
     assert exit_code == 0
     captured = capsys.readouterr()
     assert "Parsed 2 pending receipt(s)" in captured.out
+
+
+@pytest.mark.skipif(
+    not os.environ.get("TEST_DATABASE_URL"),
+    reason="TEST_DATABASE_URL not set; skipping PostgreSQL integration test",
+)
+def test_postgres_insert_savepoint_and_conflict_dedup() -> None:
+    db_url = os.environ["TEST_DATABASE_URL"]
+    user_id = uuid4()
+
+    with psycopg.connect(db_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS parsed_receipts (
+                    id uuid PRIMARY KEY,
+                    user_id uuid NOT NULL,
+                    provider varchar(32) NOT NULL,
+                    item_name varchar(120) NOT NULL,
+                    amount numeric(18,2) NOT NULL,
+                    currency varchar(8) NOT NULL,
+                    billing_date date NOT NULL,
+                    next_billing_date date NULL,
+                    gmail_message_id varchar(128) NOT NULL,
+                    raw_snippet varchar(500) NOT NULL,
+                    cycle varchar(20) NOT NULL CHECK (cycle IN ('monthly','quarterly','yearly')),
+                    category varchar(32) NULL,
+                    status varchar(20) NOT NULL CHECK (status IN ('pending','confirmed','dismissed')),
+                    created_at timestamptz NOT NULL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS ix_parsed_receipts_dedup
+                    ON parsed_receipts (user_id, gmail_message_id, item_name);
+                """
+            )
+        conn.commit()
+
+    valid_record = ParsedReceiptRecord(
+        provider="netflix",
+        item_name="Netflix",
+        amount=Decimal("390.00"),
+        currency="TWD",
+        billing_date=date(2026, 12, 15),
+        next_billing_date=date(2027, 1, 15),
+        gmail_message_id="msg-pg-it-001",
+        raw_snippet="Netflix NT$390",
+        cycle="monthly",
+        category=None,
+        status="pending",
+    )
+    # Row that fails DB constraint (currency > varchar(8)) to verify per-row savepoint isolation
+    bad_db_record = ParsedReceiptRecord(
+        provider="spotify",
+        item_name="Spotify",
+        amount=Decimal("149.00"),
+        currency="TOOLONGCUR",
+        billing_date=date(2026, 12, 20),
+        gmail_message_id="msg-pg-it-bad",
+        raw_snippet="Spotify NT$149",
+        cycle="monthly",
+        category=None,
+        status="pending",
+    )
+
+    first = insert_pending_receipts_batch(db_url, user_id, [bad_db_record, valid_record])
+    assert first.inserted == 1
+    assert first.skipped == 1
+
+    duplicate = insert_pending_receipts_batch(db_url, user_id, [valid_record])
+    assert duplicate.inserted == 0
+    assert duplicate.skipped == 1
+
+    with psycopg.connect(db_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT item_name, category, status, next_billing_date FROM parsed_receipts WHERE user_id = %s",
+                (user_id,),
+            )
+            rows = cur.fetchall()
+            assert rows == [("Netflix", None, "pending", date(2027, 1, 15))]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable, Sequence
 from uuid import UUID, uuid4
@@ -45,6 +46,12 @@ ON CONFLICT (user_id, gmail_message_id, item_name) DO NOTHING
 """
 
 
+@dataclass(frozen=True, slots=True)
+class InsertBatchResult:
+    inserted: int
+    skipped: int
+
+
 def build_insert_params(user_id: UUID, record: ParsedReceiptRecord) -> dict[str, object]:
     """Convert a ParsedReceiptRecord into snake_case parameters for parsed_receipts."""
     if record.cycle not in VALID_CYCLES:
@@ -68,22 +75,39 @@ def build_insert_params(user_id: UUID, record: ParsedReceiptRecord) -> dict[str,
     }
 
 
+def insert_pending_receipts_batch(
+    database_url: str,
+    user_id: UUID,
+    records: Iterable[ParsedReceiptRecord],
+) -> InsertBatchResult:
+    """Insert pending receipts with per-row savepoints so one bad row never aborts the batch."""
+    record_list: Sequence[ParsedReceiptRecord] = list(records)
+    if not record_list:
+        return InsertBatchResult(inserted=0, skipped=0)
+
+    inserted = 0
+    skipped = 0
+    with psycopg.connect(database_url) as conn:
+        for record in record_list:
+            try:
+                row = build_insert_params(user_id, record)
+                with conn.transaction():
+                    with conn.cursor() as cur:
+                        cur.execute(INSERT_PENDING_RECEIPT_SQL, row)
+                        if cur.rowcount == 1:
+                            inserted += 1
+                        else:
+                            skipped += 1
+            except (psycopg.Error, ValueError):
+                skipped += 1
+        conn.commit()
+    return InsertBatchResult(inserted=inserted, skipped=skipped)
+
+
 def insert_pending_receipts(
     database_url: str,
     user_id: UUID,
     records: Iterable[ParsedReceiptRecord],
 ) -> int:
-    """Insert pending receipts into parsed_receipts with idempotent deduplication."""
-    rows: Sequence[dict[str, object]] = [build_insert_params(user_id, r) for r in records]
-    if not rows:
-        return 0
-
-    inserted = 0
-    with psycopg.connect(database_url) as conn:
-        with conn.cursor() as cur:
-            for row in rows:
-                cur.execute(INSERT_PENDING_RECEIPT_SQL, row)
-                if cur.rowcount == 1:
-                    inserted += 1
-        conn.commit()
-    return inserted
+    """Insert pending receipts into parsed_receipts and return newly inserted row count."""
+    return insert_pending_receipts_batch(database_url, user_id, records).inserted

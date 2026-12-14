@@ -1,0 +1,14 @@
+[
+  {
+    "sender": "Netflix <info@account.netflix.com>",
+    "subject": "您的 Netflix 付款收據",
+    "body": "感謝您使用 Netflix 標準方案。扣款日期：2026 年 12 月 15 日，下次扣款日：2027 年 1 月 15 日，金額 NT$390。",
+    "gmail_message_id": "sample-netflix-tw-001"
+  },
+  {
+    "sender": "Spotify <no-reply@spotify.com>",
+    "subject": "Spotify 訂閱收據",
+    "body": "您的 Spotify Premium 方案扣款日：2026-12-20，下次扣款日：2027-01-20，金額 NT$149。",
+    "gmail_message_id": "sample-spotify-tw-001"
+  }
+]

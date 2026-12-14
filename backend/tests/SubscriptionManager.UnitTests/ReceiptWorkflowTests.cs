@@ -396,4 +396,94 @@ public class ReceiptWorkflowTests(TestWebApplicationFactory factory)
         Assert.NotNull(pendingAfter);
         Assert.Empty(pendingAfter);
     }
+
+    [Fact]
+    public async Task ConfirmReceipt_NormalizesPlanSuffixesAndCase_WhenMergingIntoActiveSubscription()
+    {
+        var client = await CreateRegisteredClientAsync();
+
+        var createRes = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest(
+                "Spotify",
+                149.00m,
+                "TWD",
+                "monthly",
+                20,
+                null,
+                "音樂",
+                3,
+                new DateOnly(2026, 12, 20),
+                null));
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+
+        var profile = await client.GetFromJsonAsync<AuthUserDto>("/api/auth/me");
+        Assert.NotNull(profile);
+
+        var r1Id = Guid.NewGuid();
+        var r2Id = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.ParsedReceipts.AddRange(
+                new ParsedReceipt
+                {
+                    Id = r1Id,
+                    UserId = profile.Id,
+                    Provider = "spotify",
+                    ItemName = "Spotify Premium",
+                    Amount = 169.00m,
+                    Currency = "TWD",
+                    BillingDate = new DateOnly(2026, 12, 20),
+                    GmailMessageId = $"msg-sp-prem-{Guid.NewGuid():N}",
+                    RawSnippet = "Spotify Premium NT$169",
+                    Cycle = SubscriptionCycle.Monthly,
+                    Status = ParsedReceiptStatus.Pending,
+                    CreatedAt = DateTimeOffset.UtcNow
+                },
+                new ParsedReceipt
+                {
+                    Id = r2Id,
+                    UserId = profile.Id,
+                    Provider = "spotify",
+                    ItemName = "spotify",
+                    Amount = 179.00m,
+                    Currency = "TWD",
+                    BillingDate = new DateOnly(2026, 12, 21),
+                    GmailMessageId = $"msg-sp-lower-{Guid.NewGuid():N}",
+                    RawSnippet = "spotify NT$179",
+                    Cycle = SubscriptionCycle.Monthly,
+                    Status = ParsedReceiptStatus.Pending,
+                    CreatedAt = DateTimeOffset.UtcNow
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var pending = await client.GetFromJsonAsync<List<ParsedReceiptDto>>("/api/receipts?status=pending");
+        Assert.NotNull(pending);
+        Assert.Equal(2, pending.Count);
+        Assert.All(pending, item => Assert.Equal(149.00m, item.MatchedExistingAmount));
+
+        var confirm1 = await client.PostAsJsonAsync($"/api/receipts/{r1Id}/confirm", new ConfirmReceiptRequest());
+        Assert.Equal(HttpStatusCode.OK, confirm1.StatusCode);
+        var body1 = await confirm1.Content.ReadFromJsonAsync<ConfirmReceiptResponse>();
+        Assert.NotNull(body1);
+        Assert.True(body1.MergedWithExisting);
+        Assert.Equal("Spotify", body1.Subscription.Name);
+        Assert.Equal(169.00m, body1.Subscription.Amount);
+
+        var confirm2 = await client.PostAsJsonAsync($"/api/receipts/{r2Id}/confirm", new ConfirmReceiptRequest());
+        Assert.Equal(HttpStatusCode.OK, confirm2.StatusCode);
+        var body2 = await confirm2.Content.ReadFromJsonAsync<ConfirmReceiptResponse>();
+        Assert.NotNull(body2);
+        Assert.True(body2.MergedWithExisting);
+        Assert.Equal("Spotify", body2.Subscription.Name);
+        Assert.Equal(179.00m, body2.Subscription.Amount);
+
+        var subs = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(subs);
+        Assert.Single(subs);
+        Assert.Equal("Spotify", subs[0].Name);
+        Assert.Equal(179.00m, subs[0].Amount);
+    }
 }

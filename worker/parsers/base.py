@@ -3,9 +3,110 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+import html
+from html.parser import HTMLParser
 import re
 
 VALID_CYCLES = frozenset({"monthly", "quarterly", "yearly"})
+MIN_AMOUNT = Decimal("0.01")
+MAX_AMOUNT = Decimal("999999999.99")
+MIN_DATE = date(2000, 1, 1)
+MAX_DATE = date(2100, 12, 31)
+
+_BLOCK_TAGS = frozenset(
+    {
+        "address",
+        "article",
+        "aside",
+        "blockquote",
+        "br",
+        "dd",
+        "div",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "form",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "hr",
+        "li",
+        "main",
+        "nav",
+        "ol",
+        "p",
+        "pre",
+        "section",
+        "table",
+        "td",
+        "th",
+        "tr",
+        "ul",
+    }
+)
+_IGNORED_TAGS = frozenset({"script", "style", "head"})
+_HTML_TAG_HINT = re.compile(r"<[a-zA-Z!/][^>]*>")
+
+
+class _PlainTextHTMLParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._parts: list[str] = []
+        self._ignored_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        lower = tag.lower()
+        if lower in _IGNORED_TAGS:
+            self._ignored_depth += 1
+            return
+        if self._ignored_depth == 0 and lower in _BLOCK_TAGS:
+            self._parts.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        lower = tag.lower()
+        if lower in _IGNORED_TAGS:
+            if self._ignored_depth > 0:
+                self._ignored_depth -= 1
+            return
+        if self._ignored_depth == 0 and lower in _BLOCK_TAGS:
+            self._parts.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if self._ignored_depth == 0:
+            self._parts.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        if self._ignored_depth == 0:
+            self._parts.append(html.unescape(f"&{name};"))
+
+    def handle_charref(self, name: str) -> None:
+        if self._ignored_depth == 0:
+            self._parts.append(html.unescape(f"&#{name};"))
+
+    def get_text(self) -> str:
+        return "".join(self._parts)
+
+
+def html_to_text(raw: str) -> str:
+    """Strip HTML tags using stdlib html.parser and unescape HTML entities."""
+    if not raw:
+        return ""
+    if _HTML_TAG_HINT.search(raw):
+        parser = _PlainTextHTMLParser()
+        parser.feed(raw)
+        parser.close()
+        text = parser.get_text()
+    else:
+        text = raw
+    text = html.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,8 +130,23 @@ class ParsedReceiptRecord:
             raise ValueError(f"Unsupported cycle: {self.cycle}")
         if self.status != "pending":
             raise ValueError(f"Worker must only emit pending status, got: {self.status}")
-        if not isinstance(self.amount, Decimal) or self.amount <= Decimal("0"):
-            raise ValueError(f"Amount must be a positive Decimal, got: {self.amount!r}")
+        if not isinstance(self.amount, Decimal) or not (MIN_AMOUNT <= self.amount <= MAX_AMOUNT):
+            raise ValueError(
+                f"Amount must be a Decimal between {MIN_AMOUNT} and {MAX_AMOUNT}, got: {self.amount!r}"
+            )
+        if not isinstance(self.billing_date, date) or not (MIN_DATE <= self.billing_date <= MAX_DATE):
+            raise ValueError(
+                f"billing_date must be between {MIN_DATE} and {MAX_DATE}, got: {self.billing_date!r}"
+            )
+        if self.next_billing_date is not None and (
+            not isinstance(self.next_billing_date, date)
+            or not (MIN_DATE <= self.next_billing_date <= MAX_DATE)
+        ):
+            raise ValueError(
+                f"next_billing_date must be between {MIN_DATE} and {MAX_DATE}, got: {self.next_billing_date!r}"
+            )
+        if not self.gmail_message_id or not self.gmail_message_id.strip():
+            raise ValueError("gmail_message_id cannot be empty")
 
 
 _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -51,48 +167,110 @@ def extract_amount_and_currency(text: str) -> tuple[Decimal, str] | None:
                 value = Decimal(raw_number).quantize(Decimal("0.01"))
             except InvalidOperation:
                 continue
-            if value > Decimal("0"):
+            if MIN_AMOUNT <= value <= MAX_AMOUNT:
                 return value, currency
+            return None
     return None
 
 
-_DATE_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b"),
-    re.compile(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日"),
+_DATE_FRAGMENT = (
+    r"(?:"
+    r"\d{4}[-/]\d{1,2}[-/]\d{1,2}"
+    r"|\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日"
+    r"|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}"
+    r")"
 )
 
-_EN_MONTH_DATE_PATTERN = re.compile(
-    r"\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(\d{4})\b",
+_NEXT_BILLING_LABEL_RE = re.compile(
+    rf"(?:next\s+billing\s+date|下次扣款日(?:期)?|次回請求日)\s*[:：]?\s*({_DATE_FRAGMENT})",
+    re.IGNORECASE,
+)
+_BILLING_LABEL_RE = re.compile(
+    rf"(?:billing\s+date|扣款日(?:期)?|請求日)\s*[:：]?\s*({_DATE_FRAGMENT})",
+    re.IGNORECASE,
+)
+_ANY_DATE_RE = re.compile(_DATE_FRAGMENT, re.IGNORECASE)
+
+_NUMERIC_DATE_RE = re.compile(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$")
+_CJK_DATE_RE = re.compile(r"^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日$")
+_EN_MONTH_DATE_RE = re.compile(
+    r"^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(\d{4})$",
     re.IGNORECASE,
 )
 
 
-def extract_date(text: str, fallback: date | None = None) -> date | None:
-    """Extract first valid calendar date from TW/EN/JP or ISO text."""
-    for pattern in _DATE_PATTERNS:
-        match = pattern.search(text)
-        if match:
-            try:
-                return date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
-            except ValueError:
-                continue
-
-    en_match = _EN_MONTH_DATE_PATTERN.search(text)
-    if en_match:
+def _parse_date_fragment(fragment: str) -> date | None:
+    cleaned = fragment.strip()
+    num = _NUMERIC_DATE_RE.match(cleaned)
+    if num:
         try:
-            parsed = datetime.strptime(
-                f"{en_match.group(1)} {en_match.group(2)} {en_match.group(3)}",
-                "%B %d %Y",
-            )
-            return parsed.date()
+            return date(int(num.group(1)), int(num.group(2)), int(num.group(3)))
         except ValueError:
-            pass
+            return None
 
-    return fallback
+    cjk = _CJK_DATE_RE.match(cleaned)
+    if cjk:
+        try:
+            return date(int(cjk.group(1)), int(cjk.group(2)), int(cjk.group(3)))
+        except ValueError:
+            return None
+
+    en = _EN_MONTH_DATE_RE.match(cleaned)
+    if en:
+        try:
+            return datetime.strptime(f"{en.group(1)} {en.group(2)} {en.group(3)}", "%B %d %Y").date()
+        except ValueError:
+            return None
+
+    return None
+
+
+def _overlaps(span: tuple[int, int], spans: list[tuple[int, int]]) -> bool:
+    return any(span[0] < s[1] and span[1] > s[0] for s in spans)
+
+
+def extract_billing_dates(
+    text: str,
+    fallback: date | None = None,
+) -> tuple[date | None, date | None]:
+    """Extract (billing_date, next_billing_date) by label; never guesses next_billing_date."""
+    next_billing_date: date | None = None
+    next_spans: list[tuple[int, int]] = []
+    for match in _NEXT_BILLING_LABEL_RE.finditer(text):
+        parsed = _parse_date_fragment(match.group(1))
+        if parsed is not None:
+            next_billing_date = parsed
+            next_spans.append(match.span())
+            break
+
+    billing_date: date | None = None
+    for match in _BILLING_LABEL_RE.finditer(text):
+        if _overlaps(match.span(), next_spans):
+            continue
+        parsed = _parse_date_fragment(match.group(1))
+        if parsed is not None:
+            billing_date = parsed
+            break
+
+    if billing_date is None:
+        for match in _ANY_DATE_RE.finditer(text):
+            if _overlaps(match.span(), next_spans):
+                continue
+            parsed = _parse_date_fragment(match.group(0))
+            if parsed is not None:
+                billing_date = parsed
+                break
+
+    if billing_date is None:
+        billing_date = fallback
+
+    return billing_date, next_billing_date
 
 
 def build_snippet(subject: str, body: str, limit: int = 500) -> str:
-    """Collapse whitespace and truncate raw snippet to column limit."""
-    combined = f"{subject.strip()} — {body.strip()}".strip(" —")
+    """Collapse whitespace and truncate plain-text raw snippet to column limit."""
+    clean_subject = html_to_text(subject)
+    clean_body = html_to_text(body)
+    combined = f"{clean_subject} — {clean_body}".strip(" —")
     collapsed = re.sub(r"\s+", " ", combined).strip()
     return collapsed[:limit]

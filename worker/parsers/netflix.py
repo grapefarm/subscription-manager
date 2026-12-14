@@ -7,18 +7,13 @@ from .base import (
     ParsedReceiptRecord,
     build_snippet,
     extract_amount_and_currency,
-    extract_date,
+    extract_billing_dates,
+    html_to_text,
 )
 
 _NETFLIX_KEYWORDS = re.compile(
     r"(netflix|收據|扣款|帳單|membership|receipt|invoice|請求書|お支払い|領収書)",
     re.IGNORECASE,
-)
-
-_PLAN_PATTERNS: tuple[tuple[str, str], ...] = (
-    (r"(高級|premium|プレミアム)", "Netflix Premium"),
-    (r"(標準|standard|スタンダード)", "Netflix Standard"),
-    (r"(基本|basic|ベーシック)", "Netflix Basic"),
 )
 
 
@@ -31,10 +26,12 @@ def parse_netflix_email(
     received_date: date | None = None,
 ) -> list[ParsedReceiptRecord]:
     """Parse a Netflix billing/receipt email (TW/EN/JP) into pending records."""
-    if "netflix" not in sender.lower() and "netflix" not in subject.lower():
+    clean_subject = html_to_text(subject)
+    clean_body = html_to_text(body)
+    if "netflix" not in sender.lower() and "netflix" not in clean_subject.lower():
         return []
 
-    combined = f"{subject}\n{body}"
+    combined = f"{clean_subject}\n{clean_body}"
     if not _NETFLIX_KEYWORDS.search(combined):
         return []
 
@@ -43,27 +40,25 @@ def parse_netflix_email(
         return []
 
     amount, currency = amount_currency
-    billing_dt = extract_date(combined, fallback=received_date or date.today())
+    billing_dt, next_billing_dt = extract_billing_dates(combined, fallback=received_date)
     if billing_dt is None:
         return []
 
-    item_name = "Netflix"
-    for pattern, label in _PLAN_PATTERNS:
-        if re.search(pattern, combined, re.IGNORECASE):
-            item_name = label
-            break
-
-    return [
-        ParsedReceiptRecord(
-            provider="netflix",
-            item_name=item_name[:120],
-            amount=amount,
-            currency=currency,
-            billing_date=billing_dt,
-            gmail_message_id=gmail_message_id[:128],
-            raw_snippet=build_snippet(subject, body),
-            cycle="monthly",
-            category="影音",
-            status="pending",
-        )
-    ]
+    try:
+        return [
+            ParsedReceiptRecord(
+                provider="netflix",
+                item_name="Netflix",
+                amount=amount,
+                currency=currency,
+                billing_date=billing_dt,
+                next_billing_date=next_billing_dt,
+                gmail_message_id=gmail_message_id.strip()[:128],
+                raw_snippet=build_snippet(clean_subject, clean_body),
+                cycle="monthly",
+                category="影音",
+                status="pending",
+            )
+        ]
+    except ValueError:
+        return []

@@ -8,24 +8,40 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from db import insert_pending_receipts
+from db import insert_pending_receipts_batch
 from parsers import ParsedReceiptRecord, parse_email_by_sender
 
 
-def process_messages(messages: list[dict[str, Any]]) -> list[ParsedReceiptRecord]:
-    """Parse raw email payloads into normalized pending receipt records."""
+def _parse_optional_iso_date(raw: Any) -> date | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        return date.fromisoformat(raw.strip())
+    except ValueError:
+        return None
+
+
+def process_messages(messages: list[Any]) -> list[ParsedReceiptRecord]:
+    """Parse raw email payloads into normalized pending receipt records, skipping malformed items."""
     parsed: list[ParsedReceiptRecord] = []
+    if not isinstance(messages, list):
+        return parsed
+
     for msg in messages:
-        received_raw = msg.get("received_date")
-        received_dt = date.fromisoformat(received_raw) if isinstance(received_raw, str) and received_raw else None
-        records = parse_email_by_sender(
-            sender=str(msg.get("sender", "")),
-            subject=str(msg.get("subject", "")),
-            body=str(msg.get("body", "")),
-            gmail_message_id=str(msg.get("gmail_message_id", "")),
-            received_date=received_dt,
-        )
-        parsed.extend(records)
+        if not isinstance(msg, dict):
+            continue
+        received_dt = _parse_optional_iso_date(msg.get("received_date"))
+        try:
+            records = parse_email_by_sender(
+                sender=str(msg.get("sender") or ""),
+                subject=str(msg.get("subject") or ""),
+                body=str(msg.get("body") or ""),
+                gmail_message_id=str(msg.get("gmail_message_id") or ""),
+                received_date=received_dt,
+            )
+            parsed.extend(records)
+        except Exception:
+            continue
     return parsed
 
 
@@ -65,8 +81,11 @@ def main(argv: list[str] | None = None) -> int:
     if not database_url:
         raise RuntimeError("DATABASE_URL environment variable is required when not using --dry-run.")
 
-    inserted = insert_pending_receipts(database_url, user_id, records)
-    print(f"Parsed {len(records)} receipt(s), inserted {inserted} new pending row(s).")
+    result = insert_pending_receipts_batch(database_url, user_id, records)
+    print(
+        f"Parsed {len(records)} receipt(s), inserted {result.inserted} new pending row(s), "
+        f"skipped {result.skipped}."
+    )
     return 0
 
 
