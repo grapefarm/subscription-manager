@@ -14,6 +14,14 @@ public static class SubscriptionEndpoints
     private static readonly HashSet<string> AllowedCategories =
         ["影音", "音樂", "雲端", "工具", "遊戲", "其他"];
 
+    private static readonly DateOnly MinStartDate = new(2000, 1, 1);
+    private static readonly DateOnly MaxStartDate = new(2100, 12, 31);
+
+    private static string? ValidateStartDate(DateOnly startDate) =>
+        startDate < MinStartDate || startDate > MaxStartDate
+            ? "開始日期無效。"
+            : null;
+
     public static void MapSubscriptionEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/subscriptions").RequireAuthorization();
@@ -169,6 +177,12 @@ public static class SubscriptionEndpoints
             }
 
             var today = SubscriptionCalculator.GetTaipeiToday();
+            var startDate = request.StartDate ?? today;
+            if (ValidateStartDate(startDate) is { } startDateError)
+            {
+                return Results.BadRequest(new { message = startDateError });
+            }
+
             var now = DateTimeOffset.UtcNow;
 
             var entity = new Subscription
@@ -183,7 +197,7 @@ public static class SubscriptionEndpoints
                 Category = request.Category.Trim(),
                 Status = SubscriptionStatus.Active,
                 RemindBeforeDays = Math.Clamp(request.RemindBeforeDays ?? 3, 0, 30),
-                StartDate = request.StartDate ?? today,
+                StartDate = startDate,
                 Notes = normalizedNotes,
                 CreatedAt = now,
                 UpdatedAt = now
@@ -362,6 +376,222 @@ public static class SubscriptionEndpoints
             await db.SaveChangesAsync(ct);
 
             return Results.NoContent();
+        });
+
+        group.MapGet("/export", async (
+            ClaimsPrincipal principal,
+            ApplicationDbContext db,
+            UserManager<ApplicationUser> userManager,
+            CancellationToken ct) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, userId, ct);
+
+            var items = await db.Subscriptions
+                .Where(s => s.UserId == userId && !s.IsDeleted)
+                .OrderBy(s => s.CreatedAt)
+                .Select(s => new ExportedSubscriptionDto(
+                    s.Name,
+                    s.Amount,
+                    s.Currency,
+                    s.Cycle.ToString().ToLowerInvariant(),
+                    s.BillingDay,
+                    s.BillingMonth,
+                    s.Category,
+                    s.Status.ToString().ToLowerInvariant(),
+                    s.RemindBeforeDays,
+                    s.StartDate,
+                    s.LastUsedDate,
+                    s.Notes))
+                .ToListAsync(ct);
+
+            return Results.Ok(new SubscriptionExportDto(1, DateTimeOffset.UtcNow, items));
+        });
+
+        group.MapPost("/import", async (
+            ImportSubscriptionsRequest request,
+            ClaimsPrincipal principal,
+            ApplicationDbContext db,
+            UserManager<ApplicationUser> userManager,
+            CancellationToken ct) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            if (request.Subscriptions is null)
+            {
+                return Results.BadRequest(new { message = "匯入格式錯誤，缺少 subscriptions 清單。" });
+            }
+
+            if (request.Subscriptions.Count > 200)
+            {
+                return Results.BadRequest(new { message = "單次最多匯入 200 筆訂閱。" });
+            }
+
+            await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, userId, ct);
+
+            var today = SubscriptionCalculator.GetTaipeiToday();
+            var now = DateTimeOffset.UtcNow;
+            var prepared = new List<Subscription>(request.Subscriptions.Count);
+
+            foreach (var item in request.Subscriptions)
+            {
+                if (item is null)
+                {
+                    return Results.BadRequest(new { message = "匯入清單含有空白項目。" });
+                }
+
+                var validationError = ValidateRequest(
+                    item.Name,
+                    item.Amount,
+                    item.Currency,
+                    item.Cycle,
+                    item.BillingDay,
+                    item.BillingMonth,
+                    item.Category,
+                    item.Notes,
+                    out var cycle,
+                    out var normalizedCurrency,
+                    out var normalizedNotes);
+
+                if (validationError is not null)
+                {
+                    return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{validationError}" });
+                }
+
+                var normalizedStatus = item.Status?.Trim().ToLowerInvariant();
+                SubscriptionStatus status;
+                switch (normalizedStatus)
+                {
+                    case null:
+                    case "":
+                    case "active":
+                        status = SubscriptionStatus.Active;
+                        break;
+                    case "cancelled":
+                        status = SubscriptionStatus.Cancelled;
+                        break;
+                    default:
+                        return Results.BadRequest(new { message = $"匯入項目「{item.Name}」狀態無效。" });
+                }
+
+                var startDate = item.StartDate == default ? today : item.StartDate;
+                if (ValidateStartDate(startDate) is { } startDateError)
+                {
+                    return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{startDateError}" });
+                }
+
+                prepared.Add(new Subscription
+                {
+                    UserId = userId,
+                    Name = item.Name.Trim(),
+                    Amount = decimal.Round(item.Amount, 2, MidpointRounding.AwayFromZero),
+                    Currency = normalizedCurrency,
+                    Cycle = cycle,
+                    BillingDay = item.BillingDay,
+                    BillingMonth = cycle == SubscriptionCycle.Yearly ? item.BillingMonth : null,
+                    Category = item.Category.Trim(),
+                    Status = status,
+                    RemindBeforeDays = Math.Clamp(item.RemindBeforeDays, 0, 30),
+                    StartDate = startDate,
+                    LastUsedDate = item.LastUsedDate,
+                    Notes = normalizedNotes,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                });
+            }
+
+            var existing = await db.Subscriptions
+                .Where(s => s.UserId == userId && !s.IsDeleted)
+                .ToListAsync(ct);
+
+            var existingKeys = existing
+                .Select(s => (
+                    Name: s.Name.Trim().ToLowerInvariant(),
+                    s.Amount,
+                    s.Cycle,
+                    s.BillingDay,
+                    s.Status))
+                .ToHashSet();
+
+            var toInsert = new List<Subscription>();
+            var skipped = 0;
+
+            foreach (var candidate in prepared)
+            {
+                var key = (
+                    Name: candidate.Name.ToLowerInvariant(),
+                    candidate.Amount,
+                    candidate.Cycle,
+                    candidate.BillingDay,
+                    candidate.Status);
+
+                if (!existingKeys.Add(key))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                toInsert.Add(candidate);
+            }
+
+            if (toInsert.Count > 0)
+            {
+                db.Subscriptions.AddRange(toInsert);
+                await db.SaveChangesAsync(ct);
+            }
+
+            return Results.Ok(new ImportSubscriptionsResultDto(
+                toInsert.Count,
+                skipped,
+                existing.Count + toInsert.Count));
+        });
+
+        group.MapGet("/reminders", async (
+            ClaimsPrincipal principal,
+            ApplicationDbContext db,
+            UserManager<ApplicationUser> userManager,
+            CancellationToken ct) =>
+        {
+            if (!TryGetUserId(principal, out var userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            await DemoDataSeeder.EnsureDailyResetIfNeededAsync(db, userManager, userId, ct);
+
+            var today = SubscriptionCalculator.GetTaipeiToday();
+            var active = await db.Subscriptions
+                .Where(s => s.UserId == userId && !s.IsDeleted && s.Status == SubscriptionStatus.Active)
+                .ToListAsync(ct);
+
+            var reminders = active
+                .Select(s =>
+                {
+                    var nextDate = SubscriptionCalculator.CalculateNextBillingDate(
+                        s.Cycle, s.BillingDay, s.BillingMonth, s.StartDate, today);
+                    var daysUntil = nextDate.DayNumber - today.DayNumber;
+                    return new ReminderItemDto(
+                        s.Id,
+                        s.Name,
+                        s.Amount,
+                        s.Currency,
+                        nextDate,
+                        daysUntil,
+                        s.RemindBeforeDays);
+                })
+                .Where(r => r.DaysUntilBilling >= 0 && r.DaysUntilBilling <= r.RemindBeforeDays)
+                .OrderBy(r => r.DaysUntilBilling)
+                .ThenBy(r => r.Name)
+                .ToList();
+
+            return Results.Ok(reminders);
         });
     }
 

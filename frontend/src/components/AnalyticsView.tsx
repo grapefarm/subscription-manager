@@ -206,6 +206,7 @@ export function AnalyticsView({ summary, loading, onAddClick }: AnalyticsViewPro
                     />
                     <Bar
                       dataKey="monthlyAverage"
+                      name="月均"
                       fill="var(--color-primary)"
                       radius={[6, 6, 0, 0]}
                       maxBarSize={48}
