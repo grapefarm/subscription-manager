@@ -72,6 +72,14 @@ def _infer_item_name_from_text(clean_subject: str, clean_body: str) -> str:
     if re.search(r"youtube\s+music", clean_subject, re.IGNORECASE):
         return "YouTube Music"
 
+    # Look at the product text immediately preceding the first charge amount (ignoring trailing ads)
+    amt_match = re.search(_CURRENCY_TOKEN, clean_body, re.IGNORECASE)
+    if amt_match:
+        before_amount = clean_body[: amt_match.start()]
+        near_amount_canonical = canonicalize_known_service(before_amount)
+        if near_amount_canonical is not None:
+            return near_amount_canonical
+
     combined = f"{clean_subject}\n{clean_body}"
     lower = combined.lower()
     if "youtube" in lower:

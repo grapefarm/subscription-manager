@@ -894,3 +894,38 @@ def test_apple_subject_only_youtube_tv_and_kids() -> None:
     assert len(kids) == 1
     assert kids[0].item_name == "YouTube Kids"
     assert kids[0].category == "影音"
+
+
+def test_google_play_unlabeled_product_next_to_amount_distinguishes_tv_and_kids() -> None:
+    tv = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.1. YouTube TV NT$2,500. Billing date: 2026-12-16.",
+        gmail_message_id="msg-gp-unlabeled-tv",
+    )
+    assert len(tv) == 1
+    assert tv[0].item_name == "YouTube TV"
+    assert tv[0].category == "影音"
+    assert tv[0].amount == Decimal("2500.00")
+
+    kids = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="YouTube Kids NT$149. Billing date: 2026-12-16.",
+        gmail_message_id="msg-gp-unlabeled-kids",
+    )
+    assert len(kids) == 1
+    assert kids[0].item_name == "YouTube Kids"
+    assert kids[0].category == "影音"
+    assert kids[0].amount == Decimal("149.00")
+
+    prem_with_tv_ad = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="YouTube Premium NT$199. Billing date: 2026-12-16. Watch live TV with YouTube TV.",
+        gmail_message_id="msg-gp-unlabeled-prem-tv-ad",
+    )
+    assert len(prem_with_tv_ad) == 1
+    assert prem_with_tv_ad[0].item_name == "YouTube"
+    assert prem_with_tv_ad[0].category == "影音"
+    assert prem_with_tv_ad[0].amount == Decimal("199.00")
