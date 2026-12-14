@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react';
-import { Bell, ChartColumn, ChevronRight, House, Plus, Search, Settings, Wallet } from 'lucide-react';
+import { Bell, ChartColumn, ChevronRight, House, Mail, Plus, Search, Settings, Wallet } from 'lucide-react';
 import {
   fetchSubscriptions,
   loadStoredAuth,
@@ -27,9 +27,17 @@ import {
   type ReminderItem,
   type SaveSubscriptionInput,
 } from './api/subscriptions';
+import {
+  confirmReceipt,
+  createSampleReceipt,
+  dismissReceipt,
+  fetchPendingReceipts,
+  type ParsedReceipt,
+} from './api/receipts';
 import { AnalyticsView } from './components/AnalyticsView';
 import { BottomQuickAddBar } from './components/BottomQuickAddBar';
 import { BrandBadge } from './components/BrandBadge';
+import { ReceiptsModal } from './components/ReceiptsModal';
 import { SearchCommandModal } from './components/SearchCommandModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SubscriptionDetailModal } from './components/SubscriptionDetailModal';
@@ -83,6 +91,9 @@ export default function App() {
   const [settingsSubmitting, setSettingsSubmitting] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
+  const [pendingReceipts, setPendingReceipts] = useState<ParsedReceipt[]>([]);
+  const [receiptsOpen, setReceiptsOpen] = useState(false);
+  const [receiptSubmittingId, setReceiptSubmittingId] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<SubscriptionDetail | null>(null);
   const [detailSubmitting, setDetailSubmitting] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
@@ -95,14 +106,17 @@ export default function App() {
   const authSessionKey = auth ? `${auth.user.id}:${auth.user.email}` : null;
 
   const reloadDashboard = useCallback(async (currentAuth: AuthResponse) => {
-    const [items, nextSummary, nextReminders] = await Promise.all([
-      fetchSubscriptions(currentAuth, setAuth),
-      fetchSubscriptionSummary(loadStoredAuth() ?? currentAuth, setAuth),
-      fetchReminders(loadStoredAuth() ?? currentAuth, setAuth),
+    const latestAuth = loadStoredAuth() ?? currentAuth;
+    const [items, nextSummary, nextReminders, nextReceipts] = await Promise.all([
+      fetchSubscriptions(latestAuth, setAuth),
+      fetchSubscriptionSummary(latestAuth, setAuth),
+      fetchReminders(latestAuth, setAuth),
+      fetchPendingReceipts(latestAuth, setAuth),
     ]);
     setSubscriptions(items);
     setSummary(nextSummary);
     setReminders(nextReminders);
+    setPendingReceipts(nextReceipts);
   }, []);
 
   useEffect(() => {
@@ -124,6 +138,7 @@ export default function App() {
     if (!authSessionKey) {
       setSubscriptions([]);
       setReminders([]);
+      setPendingReceipts([]);
       setSummary({
         monthlyTotal: 0,
         activeCount: 0,
@@ -140,6 +155,7 @@ export default function App() {
     if (!currentAuth) {
       setSubscriptions([]);
       setReminders([]);
+      setPendingReceipts([]);
       return;
     }
 
@@ -157,12 +173,16 @@ export default function App() {
       fetchReminders(currentAuth, (nextAuth) => {
         if (!cancelled) setAuth(nextAuth);
       }),
+      fetchPendingReceipts(currentAuth, (nextAuth) => {
+        if (!cancelled) setAuth(nextAuth);
+      }),
     ])
-      .then(([items, nextSummary, nextReminders]) => {
+      .then(([items, nextSummary, nextReminders, nextReceipts]) => {
         if (!cancelled) {
           setSubscriptions(items);
           setSummary(nextSummary);
           setReminders(nextReminders);
+          setPendingReceipts(nextReceipts);
         }
       })
       .catch((err: unknown) => {
@@ -330,6 +350,60 @@ export default function App() {
       setSettingsError(err instanceof Error ? err.message : '匯入失敗');
     } finally {
       setSettingsSubmitting(false);
+    }
+  }
+
+  async function handleCreateSampleReceipt() {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth) return;
+
+    setSettingsSubmitting(true);
+    setSettingsError(null);
+    try {
+      await createSampleReceipt(currentAuth, setAuth);
+      await reloadDashboard(loadStoredAuth() ?? currentAuth);
+      setSettingsOpen(false);
+      showToast('已產生一筆測試待確認收據');
+    } catch (err: unknown) {
+      setSettingsError(err instanceof Error ? err.message : '建立測試收據失敗');
+    } finally {
+      setSettingsSubmitting(false);
+    }
+  }
+
+  async function handleConfirmReceipt(id: string) {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth) return;
+
+    setReceiptSubmittingId(id);
+    try {
+      const result = await confirmReceipt(id, currentAuth, setAuth);
+      await reloadDashboard(loadStoredAuth() ?? currentAuth);
+      showToast(
+        result.mergedWithExisting
+          ? `已確認「${result.subscription.name}」並比對既有訂閱`
+          : `已確認「${result.subscription.name}」並寫入訂閱清單`
+      );
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : '確認失敗');
+    } finally {
+      setReceiptSubmittingId(null);
+    }
+  }
+
+  async function handleDismissReceipt(id: string) {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth) return;
+
+    setReceiptSubmittingId(id);
+    try {
+      await dismissReceipt(id, currentAuth, setAuth);
+      await reloadDashboard(loadStoredAuth() ?? currentAuth);
+      showToast('已忽略該筆收據');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : '忽略失敗');
+    } finally {
+      setReceiptSubmittingId(null);
     }
   }
 
@@ -696,6 +770,37 @@ export default function App() {
                 </button>
               )}
 
+              {pendingReceipts.length > 0 && (
+                <div
+                  aria-label="待確認收據卡"
+                  className="p-4 rounded-xl bg-surface border border-border flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <Mail
+                      size={20}
+                      strokeWidth={1.8}
+                      className="text-warning shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-h3 text-ink">
+                        有 {pendingReceipts.length} 封待確認收據
+                      </p>
+                      <p className="text-body-sm text-ink-secondary">
+                        偵測到新的扣款收據，確認後才會寫入正式訂閱清單。
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReceiptsOpen(true)}
+                    className="h-11 px-4 shrink-0 rounded-full bg-inverse hover:bg-inverse-hover text-ink-inverse text-label cursor-pointer"
+                  >
+                    去確認
+                  </button>
+                </div>
+              )}
+
               {reminders.length > 0 && (
                 <div
                   aria-label="扣款提醒"
@@ -948,6 +1053,17 @@ export default function App() {
           onClose={() => setSettingsOpen(false)}
           onExport={handleExportJson}
           onImport={handleImportJson}
+          onCreateSampleReceipt={handleCreateSampleReceipt}
+        />
+      )}
+
+      {receiptsOpen && (
+        <ReceiptsModal
+          receipts={pendingReceipts}
+          submittingId={receiptSubmittingId}
+          onClose={() => setReceiptsOpen(false)}
+          onConfirm={handleConfirmReceipt}
+          onDismiss={handleDismissReceipt}
         />
       )}
 

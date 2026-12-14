@@ -8,6 +8,7 @@ interface SettingsModalProps {
   onClose: () => void;
   onExport: () => Promise<void>;
   onImport: (items: ExportedSubscription[]) => Promise<void>;
+  onCreateSampleReceipt: () => Promise<void>;
 }
 
 export function SettingsModal({
@@ -16,6 +17,7 @@ export function SettingsModal({
   onClose,
   onExport,
   onImport,
+  onCreateSampleReceipt,
 }: SettingsModalProps) {
   const [parseError, setParseError] = useState<string | null>(null);
 
@@ -99,6 +101,21 @@ export function SettingsModal({
               {parseError ?? error}
             </p>
           )}
+        </section>
+
+        <section className="space-y-2 pt-4 border-t border-border-subtle">
+          <h3 className="text-h3 text-ink">收據暫存流程驗證</h3>
+          <p className="text-body-sm text-ink-secondary">
+            產生一筆測試待確認收據，可在首頁體驗確認寫入與忽略流程。
+          </p>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void onCreateSampleReceipt()}
+            className="h-11 px-5 rounded-full bg-surface border border-border hover:bg-surface-hover text-ink text-label cursor-pointer disabled:opacity-60"
+          >
+            產生一筆測試收據
+          </button>
         </section>
       </div>
     </div>
