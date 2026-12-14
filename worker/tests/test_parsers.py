@@ -388,12 +388,12 @@ def test_postgres_insert_savepoint_and_conflict_dedup() -> None:
         category=None,
         status="pending",
     )
-    # Row that fails DB constraint (currency > varchar(8)) to verify per-row savepoint isolation
+    # Row that fails DB constraint (char_length(currency) = 3) to verify per-row savepoint isolation
     bad_db_record = ParsedReceiptRecord(
         provider="spotify",
         item_name="Spotify",
         amount=Decimal("149.00"),
-        currency="TOOLONGCUR",
+        currency="ABCD",
         billing_date=date(2026, 12, 20),
         gmail_message_id="msg-pg-it-bad",
         raw_snippet="Spotify NT$149",
@@ -418,3 +418,138 @@ def test_postgres_insert_savepoint_and_conflict_dedup() -> None:
             )
             rows = cur.fetchall()
             assert rows == [("Netflix", None, "pending", date(2027, 1, 15))]
+
+
+def test_parse_youtube_tw_en_jp_and_youtube_music() -> None:
+    tw = parse_email_by_sender(
+        sender="YouTube <noreply@youtube.com>",
+        subject="您的 YouTube Premium 收據",
+        body="扣款日：2026-12-15，下次扣款日：2027-01-15，總計 NT$199。",
+        gmail_message_id="msg-yt-tw-001",
+    )
+    en_music = parse_email_by_sender(
+        sender="noreply@youtube.com",
+        subject="Your YouTube Music receipt",
+        body="Billing date: 2026-12-15. Next billing date: 2027-01-15. Total: $10.99",
+        gmail_message_id="msg-yt-en-music-001",
+    )
+    jp = parse_email_by_sender(
+        sender="noreply@youtube.com",
+        subject="YouTube 領収書",
+        body="請求日: 2026/12/15 次回請求日: 2027/01/15 合計 ¥1,280",
+        gmail_message_id="msg-yt-jp-001",
+    )
+
+    assert len(tw) == 1
+    assert tw[0].provider == "youtube"
+    assert tw[0].item_name == "YouTube"
+    assert tw[0].category == "影音"
+    assert tw[0].amount == Decimal("199.00")
+    assert tw[0].next_billing_date == date(2027, 1, 15)
+
+    assert len(en_music) == 1
+    assert en_music[0].item_name == "YouTube Music"
+    assert en_music[0].category == "音樂"
+    assert en_music[0].amount == Decimal("10.99")
+
+    assert len(jp) == 1
+    assert jp[0].item_name == "YouTube"
+    assert jp[0].amount == Decimal("1280.00")
+    assert jp[0].currency == "JPY"
+
+
+def test_parse_google_play_and_cross_provider_dedup() -> None:
+    gp = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.1234-5678-9012-34567. Item: YouTube Premium NT$199. Billing date: 2026-12-15. Total: NT$199",
+        gmail_message_id="msg-gp-001",
+    )
+    assert len(gp) == 1
+    assert gp[0].provider == "google_play"
+    assert gp[0].item_name == "YouTube"
+    assert gp[0].amount == Decimal("199.00")
+    assert gp[0].category is None
+
+    deduped = process_messages(
+        [
+            {
+                "sender": "YouTube <noreply@youtube.com>",
+                "subject": "您的 YouTube Premium 收據",
+                "body": "扣款日：2026-12-15，總計 NT$199。",
+                "gmail_message_id": "msg-yt-dup-1",
+            },
+            {
+                "sender": "Google Play <googleplay-noreply@google.com>",
+                "subject": "Your Google Play Order Receipt",
+                "body": "Order GPA.1234-5678-9012-34567. Item: YouTube Premium NT$199. Billing date: 2026-12-15.",
+                "gmail_message_id": "msg-gp-dup-1",
+            },
+        ]
+    )
+    assert len(deduped) == 1
+
+
+def test_parse_apple_total_priority_and_multi_item_split() -> None:
+    subtotal_vs_total = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=(
+            "<div>Apple TV+</div><div>Billing date: 2026-12-15</div>"
+            "<div>Subtotal: $9.99</div><div>Total: $10.99</div>"
+        ),
+        gmail_message_id="msg-apple-total-001",
+    )
+    assert len(subtotal_vs_total) == 1
+    assert subtotal_vs_total[0].provider == "apple"
+    assert subtotal_vs_total[0].item_name == "Apple TV"
+    assert subtotal_vs_total[0].amount == Decimal("10.99")
+    assert subtotal_vs_total[0].category is None
+
+    multi = parse_email_by_sender(
+        sender="no_reply@email.apple.com",
+        subject="Your receipt from Apple",
+        body=(
+            "<html><body>"
+            "<div>Billing date: 2026-12-10</div>"
+            "<div>Item: iCloud+ 200GB (Annual) NT$300</div>"
+            "<div>Item: Apple Music NT$165</div>"
+            "<div>Subtotal: NT$465</div>"
+            "<div>Total: NT$465</div>"
+            "</body></html>"
+        ),
+        gmail_message_id="msg-apple-multi-001",
+    )
+    assert len(multi) == 2
+    assert multi[0].item_name == "iCloud+"
+    assert multi[0].amount == Decimal("300.00")
+    assert multi[0].cycle == "yearly"
+    assert multi[1].item_name == "Apple Music"
+    assert multi[1].amount == Decimal("165.00")
+    assert multi[1].cycle == "monthly"
+
+
+def test_db_rejects_oversized_currency_and_gmail_message_id_without_truncating() -> None:
+    oversized_currency = ParsedReceiptRecord(
+        provider="apple",
+        item_name="Apple TV",
+        amount=Decimal("250.00"),
+        currency="TOOLONGCUR",
+        billing_date=date(2026, 12, 15),
+        gmail_message_id="msg-ok-id",
+        raw_snippet="Apple TV",
+    )
+    with pytest.raises(ValueError):
+        build_insert_params(uuid4(), oversized_currency)
+
+    oversized_id = ParsedReceiptRecord(
+        provider="apple",
+        item_name="Apple TV",
+        amount=Decimal("250.00"),
+        currency="TWD",
+        billing_date=date(2026, 12, 15),
+        gmail_message_id="m" * 129,
+        raw_snippet="Apple TV",
+    )
+    with pytest.raises(ValueError):
+        build_insert_params(uuid4(), oversized_id)
