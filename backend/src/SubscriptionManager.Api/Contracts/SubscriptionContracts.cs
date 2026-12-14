@@ -31,10 +31,23 @@ public sealed record NextBillingDto(
     DateOnly NextBillingDate,
     int DaysUntilBilling);
 
+public sealed record CategoryTotalDto(
+    string Category,
+    decimal MonthlyAverage,
+    decimal Percentage);
+
+public sealed record MonthlySeriesPointDto(
+    string Month,
+    decimal MonthlyAverage);
+
 public sealed record SubscriptionSummaryDto(
     decimal MonthlyTotal,
     int ActiveCount,
-    NextBillingDto? NextBilling);
+    NextBillingDto? NextBilling,
+    IReadOnlyList<CategoryTotalDto> CategoryTotals,
+    IReadOnlyList<MonthlySeriesPointDto> MonthlySeries,
+    bool HasMixedCycles,
+    decimal? MonthOverMonthDelta);
 
 public sealed record SubscriptionDetailDto(
     Guid Id,
