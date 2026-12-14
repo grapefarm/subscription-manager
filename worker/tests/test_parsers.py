@@ -744,6 +744,38 @@ def test_youtube_item_line_stops_before_amount_and_ignores_trailing_music_promo(
     assert records[0].amount == Decimal("199.00")
 
 
+def test_youtube_item_line_with_promo_between_item_and_amount_stays_youtube_video() -> None:
+    paragraph_html = parse_email_by_sender(
+        sender="YouTube <noreply@youtube.com>",
+        subject="Your YouTube receipt",
+        body=(
+            "<p>Billing date: 2026-12-16</p>"
+            "<p>Item: YouTube Premium</p>"
+            "<p>Also try YouTube Music Premium free.</p>"
+            "<p>Amount NT$199</p>"
+        ),
+        gmail_message_id="msg-yt-item-para-promo",
+    )
+    assert len(paragraph_html) == 1
+    assert paragraph_html[0].item_name == "YouTube"
+    assert paragraph_html[0].category == "影音"
+    assert paragraph_html[0].amount == Decimal("199.00")
+
+    sentence_text = parse_email_by_sender(
+        sender="YouTube <noreply@youtube.com>",
+        subject="Your YouTube receipt",
+        body=(
+            "Item: YouTube Premium. Also try YouTube Music Premium free. "
+            "Billing date: 2026-12-16. Amount NT$199."
+        ),
+        gmail_message_id="msg-yt-item-sentence-promo",
+    )
+    assert len(sentence_text) == 1
+    assert sentence_text[0].item_name == "YouTube"
+    assert sentence_text[0].category == "影音"
+    assert sentence_text[0].amount == Decimal("199.00")
+
+
 def test_youtube_tv_and_youtube_kids_remain_separate_from_youtube() -> None:
     html_table = """
     <html><body>
