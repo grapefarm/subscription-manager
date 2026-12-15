@@ -1718,3 +1718,47 @@ def test_pr10a_round6_abbreviations_clean_snippet_and_tax_before_total() -> None
     assert tax_ap[0].amount == Decimal("270.00")
 
 
+def test_pr10a_round7_labeled_tax_rows_skipped_and_tax_named_apps_kept() -> None:
+    tax_rows = [
+        ("Item: Sales Tax NT$7", "sales-tax"),
+        ("Item: Sales Tax 5% NT$7", "sales-tax-pct"),
+        ("Item: Estimated Tax NT$7", "est-tax"),
+        ("Item: Estimated VAT NT$7", "est-vat"),
+        ("Item: Subtotal before tax NT$7", "sub-before-tax"),
+    ]
+    providers = [
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "gp"),
+        ("Apple <no_reply@email.apple.com>", "Your receipt from Apple", "ap"),
+    ]
+    for tax_line, tag in tax_rows:
+        body = f"Item: Spotify Premium NT$149\n{tax_line}\nBilling date: 2026-12-16"
+        for sender, subject, pfx in providers:
+            recs = parse_email_by_sender(
+                sender=sender,
+                subject=subject,
+                body=body,
+                gmail_message_id=f"msg-r7-{pfx}-{tag}",
+            )
+            assert len(recs) == 1, f"Expected 1 record for {pfx} {tax_line}, got {recs}"
+            assert recs[0].item_name == "Spotify"
+            assert recs[0].amount == Decimal("149.00")
+
+    app_names = [
+        ("Item: TaxAct Deluxe NT$300. Billing date: 2026-12-16.", "TaxAct Deluxe", "taxact"),
+        ("Item: VATman NT$200. Billing date: 2026-12-16.", "VATman", "vatman"),
+        ("Item: GST Calculator NT$150. Billing date: 2026-12-16.", "GST Calculator", "gstcalc"),
+        ("Item: Disney+ Premium Tax NT$270. Billing date: 2026-12-16.", "Disney+ Premium Tax", "disney-tax"),
+    ]
+    for body, expected_name, tag in app_names:
+        for sender, subject, pfx in providers:
+            recs = parse_email_by_sender(
+                sender=sender,
+                subject=subject,
+                body=body,
+                gmail_message_id=f"msg-r7-{pfx}-{tag}",
+            )
+            assert len(recs) == 1, f"Failed for {pfx} {tag}"
+            assert recs[0].item_name == expected_name
+
+
+

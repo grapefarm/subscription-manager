@@ -536,7 +536,8 @@ _LABELED_ITEM_BREAK_RE = re.compile(
     rf"|{_CURRENCY_TOKEN}"
     rf"|\d{{4}}[-./]\d{{1,2}}[-./]\d{{1,2}}"
     rf"|\d{{4}}\s*年\s*\d{{1,2}}\s*月\s*\d{{1,2}}\s*日"
-    rf"|\s+(?:total|subtotal|amount|price|tax|vat|gst)(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|twd|usd|jpy|\d)|$)"
+    rf"|\s+(?:total|subtotal|amount|price)(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|twd|usd|jpy|\d)|$)"
+    rf"|\s+(?:tax|vat|gst)(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|twd|usd|jpy|\d))"
     rf"|\s+(?:總計|合計|金額|價格|料金|billing\s+date|扣款日)(?=\s*[:：]|\s|$))",
     re.IGNORECASE,
 )
@@ -617,12 +618,18 @@ def extract_labeled_item_tuples(
         after_label_first = first_line[lbl_match.end() - chunk_start :].strip()
         amt_match = re.search(rf"({_CURRENCY_TOKEN})", after_label_first, re.IGNORECASE)
         if amt_match:
+            raw_before_truncate = after_label_first[: amt_match.start()].strip(" .:-:：,，")
+            if not raw_before_truncate or SKIP_RECEIPT_ROW_RE.search(raw_before_truncate):
+                continue
             raw_item = truncate_labeled_item_text(after_label_first[: amt_match.start()])
             amount_text = amt_match.group(1)
             full_text = first_line
         elif len(lines) >= 2 and not SKIP_RECEIPT_ROW_RE.search(lines[1]):
             next_amt = re.match(rf"^\s*({_CURRENCY_TOKEN})", lines[1], re.IGNORECASE)
             if not next_amt:
+                continue
+            raw_before_truncate = after_label_first.strip(" .:-:：,，")
+            if not raw_before_truncate or SKIP_RECEIPT_ROW_RE.search(raw_before_truncate):
                 continue
             raw_item = truncate_labeled_item_text(after_label_first)
             amount_text = next_amt.group(1)
