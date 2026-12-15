@@ -1,23 +1,34 @@
 import { useState, type ChangeEvent } from 'react';
-import { X } from 'lucide-react';
+import { Mail, Unlink, X } from 'lucide-react';
+import type { GmailStatus } from '../api/gmail';
 import type { ExportedSubscription } from '../api/subscriptions';
 
 interface SettingsModalProps {
   submitting: boolean;
   error: string | null;
+  gmailStatus: GmailStatus | null;
+  gmailSubmitting: boolean;
+  gmailError: string | null;
   onClose: () => void;
   onExport: () => Promise<void>;
   onImport: (items: ExportedSubscription[]) => Promise<void>;
   onCreateSampleReceipt: () => Promise<void>;
+  onConnectGmail: () => Promise<void>;
+  onDisconnectGmail: () => Promise<void>;
 }
 
 export function SettingsModal({
   submitting,
   error,
+  gmailStatus,
+  gmailSubmitting,
+  gmailError,
   onClose,
   onExport,
   onImport,
   onCreateSampleReceipt,
+  onConnectGmail,
+  onDisconnectGmail,
 }: SettingsModalProps) {
   const [parseError, setParseError] = useState<string | null>(null);
 
@@ -117,6 +128,90 @@ export function SettingsModal({
             產生一筆測試收據
           </button>
         </section>
+
+        {gmailStatus && !gmailStatus.isDemo && (
+          <section className="space-y-3 pt-4 border-t border-border-subtle">
+            <h3 className="text-h3 text-ink">Gmail 收據同步</h3>
+
+            {gmailStatus.status === 'revoked' && (
+              <div
+                role="alert"
+                className="rounded-lg bg-warning-subtle px-3.5 py-2.5 text-body-sm text-warning-ink"
+              >
+                Gmail 連結已失效，請重新連結
+              </div>
+            )}
+
+            {gmailStatus.status === 'disconnected' && (
+              <>
+                <p className="text-body-sm text-ink-secondary">
+                  僅申請唯讀權限（gmail.readonly），只掃描最近 35 天五家訂閱收據信。目前為 Google 測試模式，連結可能每週失效，屆時需重新連結。
+                </p>
+                <button
+                  type="button"
+                  disabled={gmailSubmitting}
+                  onClick={() => void onConnectGmail()}
+                  className="inline-flex items-center gap-2 h-11 px-5 rounded-full bg-inverse hover:bg-inverse-hover text-ink-inverse text-label cursor-pointer disabled:opacity-60"
+                >
+                  <Mail size={20} strokeWidth={1.8} />
+                  <span>{gmailSubmitting ? '前往授權...' : '連結 Gmail'}</span>
+                </button>
+              </>
+            )}
+
+            {gmailStatus.status === 'active' && (
+              <>
+                <p className="text-body-sm text-ink-secondary">
+                  已連結 Gmail（唯讀收據掃描）。上次掃描時間：
+                  {gmailStatus.lastScannedAt
+                    ? new Date(gmailStatus.lastScannedAt).toLocaleString('zh-TW')
+                    : '尚未掃描'}
+                </p>
+                <p className="text-caption text-ink-secondary">
+                  目前為 Google 測試模式，連結可能每週失效；解除連結會保留既有的待確認收據與訂閱。
+                </p>
+                <button
+                  type="button"
+                  disabled={gmailSubmitting}
+                  onClick={() => void onDisconnectGmail()}
+                  className="inline-flex items-center gap-2 h-11 px-5 rounded-full bg-surface border border-border hover:bg-surface-hover text-ink text-label cursor-pointer disabled:opacity-60"
+                >
+                  <Unlink size={20} strokeWidth={1.8} />
+                  <span>{gmailSubmitting ? '處理中...' : '解除連結'}</span>
+                </button>
+              </>
+            )}
+
+            {gmailStatus.status === 'revoked' && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={gmailSubmitting}
+                  onClick={() => void onConnectGmail()}
+                  className="inline-flex items-center gap-2 h-11 px-5 rounded-full bg-inverse hover:bg-inverse-hover text-ink-inverse text-label cursor-pointer disabled:opacity-60"
+                >
+                  <Mail size={20} strokeWidth={1.8} />
+                  <span>{gmailSubmitting ? '前往授權...' : '重新連結 Gmail'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={gmailSubmitting}
+                  onClick={() => void onDisconnectGmail()}
+                  className="inline-flex items-center gap-2 h-11 px-5 rounded-full bg-surface border border-border hover:bg-surface-hover text-ink text-label cursor-pointer disabled:opacity-60"
+                >
+                  <Unlink size={20} strokeWidth={1.8} />
+                  <span>解除連結</span>
+                </button>
+              </div>
+            )}
+
+            {gmailError && (
+              <p role="alert" className="text-caption text-danger">
+                {gmailError}
+              </p>
+            )}
+          </section>
+        )}
       </div>
     </div>
   );

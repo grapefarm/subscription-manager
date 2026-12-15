@@ -370,7 +370,16 @@ const server = setupServer(
     );
     const updated = dbItems.find((s) => s.id === params.id);
     return HttpResponse.json(updated);
-  })
+  }),
+  http.get(`${API_BASE}/api/gmail/status`, () =>
+    HttpResponse.json({
+      isDemo: true,
+      connected: false,
+      status: 'demo_disabled',
+      lastScannedAt: null,
+      lastErrorCode: null,
+    })
+  )
 );
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
@@ -1092,5 +1101,125 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
       expect(putBody).not.toBeNull();
     });
     expect(putBody!.currency).toBe('USD');
+  });
+
+  it('shows disconnected Gmail state with testing-mode weekly expiry copy and hides entry for Demo account', async () => {
+    server.use(
+      http.get(`${API_BASE}/api/gmail/status`, () =>
+        HttpResponse.json({
+          isDemo: false,
+          connected: false,
+          status: 'disconnected',
+          lastScannedAt: null,
+          lastErrorCode: null,
+        })
+      )
+    );
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '連結 Gmail' })).toBeInTheDocument();
+    });
+    expect(screen.getByText(/唯讀權限/)).toBeInTheDocument();
+    expect(screen.getByText(/35 天/)).toBeInTheDocument();
+    expect(screen.getByText(/測試模式/)).toBeInTheDocument();
+    expect(screen.getByText(/每週失效/)).toBeInTheDocument();
+
+    // Demo account should not see Gmail connect entry
+    server.use(
+      http.get(`${API_BASE}/api/gmail/status`, () =>
+        HttpResponse.json({
+          isDemo: true,
+          connected: false,
+          status: 'demo_disabled',
+          lastScannedAt: null,
+          lastErrorCode: null,
+        })
+      )
+    );
+    fireEvent.click(screen.getByRole('button', { name: '關閉設定' }));
+    fireEvent.click(screen.getByRole('button', { name: '登出' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await waitFor(() => {
+      expect(screen.getByText('資料備份與設定')).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: '連結 Gmail' })).not.toBeInTheDocument();
+  });
+
+  it('shows active Gmail state and returns to disconnected after unlink', async () => {
+    server.use(
+      http.get(`${API_BASE}/api/gmail/status`, () =>
+        HttpResponse.json({
+          isDemo: false,
+          connected: true,
+          status: 'active',
+          lastScannedAt: '2026-12-15T02:00:00Z',
+          lastErrorCode: null,
+        })
+      ),
+      http.delete(`${API_BASE}/api/gmail`, () =>
+        HttpResponse.json({
+          isDemo: false,
+          connected: false,
+          status: 'disconnected',
+          lastScannedAt: null,
+          lastErrorCode: null,
+        })
+      )
+    );
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await waitFor(() => {
+      expect(screen.getByText(/上次掃描時間/)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '解除連結' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '連結 Gmail' })).toBeInTheDocument();
+    });
+  });
+
+  it('shows revoked Gmail warning with reconnect action', async () => {
+    server.use(
+      http.get(`${API_BASE}/api/gmail/status`, () =>
+        HttpResponse.json({
+          isDemo: false,
+          connected: true,
+          status: 'revoked',
+          lastScannedAt: '2026-12-14T02:00:00Z',
+          lastErrorCode: 'invalid_grant',
+        })
+      )
+    );
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await waitFor(() => {
+      expect(screen.getByText('Gmail 連結已失效，請重新連結')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: '重新連結 Gmail' })).toBeInTheDocument();
   });
 });

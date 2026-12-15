@@ -35,6 +35,13 @@ import {
   type ConfirmReceiptOptions,
   type ParsedReceipt,
 } from './api/receipts';
+import {
+  completeGmailOAuth,
+  disconnectGmail,
+  fetchGmailStatus,
+  startGmailOAuth,
+  type GmailStatus,
+} from './api/gmail';
 import { AnalyticsView } from './components/AnalyticsView';
 import { BottomQuickAddBar } from './components/BottomQuickAddBar';
 import { BrandBadge } from './components/BrandBadge';
@@ -96,6 +103,9 @@ export default function App() {
   const [receiptsError, setReceiptsError] = useState<string | null>(null);
   const [receiptsOpen, setReceiptsOpen] = useState(false);
   const [receiptSubmittingId, setReceiptSubmittingId] = useState<string | null>(null);
+  const [gmailStatus, setGmailStatus] = useState<GmailStatus | null>(null);
+  const [gmailSubmitting, setGmailSubmitting] = useState(false);
+  const [gmailError, setGmailError] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<SubscriptionDetail | null>(null);
   const [detailSubmitting, setDetailSubmitting] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
@@ -125,6 +135,14 @@ export default function App() {
     } catch {
       setReceiptsError('無法載入待確認收據。');
     }
+
+    try {
+      const nextGmail = await fetchGmailStatus(loadStoredAuth() ?? latestAuth, setAuth);
+      setGmailStatus(nextGmail);
+      setGmailError(null);
+    } catch {
+      // Keep dashboard core numbers unaffected if Gmail status fails
+    }
   }, []);
 
   useEffect(() => {
@@ -147,6 +165,8 @@ export default function App() {
       setSubscriptions([]);
       setReminders([]);
       setPendingReceipts([]);
+      setGmailStatus(null);
+      setGmailError(null);
       setSummary({
         monthlyTotal: 0,
         activeCount: 0,
@@ -213,6 +233,19 @@ export default function App() {
         if (!cancelled) {
           setReceiptsError('無法載入待確認收據。');
         }
+      });
+
+    fetchGmailStatus(currentAuth, (nextAuth) => {
+      if (!cancelled) setAuth(nextAuth);
+    })
+      .then((nextGmail) => {
+        if (!cancelled) {
+          setGmailStatus(nextGmail);
+          setGmailError(null);
+        }
+      })
+      .catch(() => {
+        // Keep dashboard unaffected if Gmail status fails
       });
 
     return () => {
@@ -533,6 +566,69 @@ export default function App() {
     setQuickDraft(draft);
     setFormError(null);
     setFormOpen(true);
+  }
+
+  useEffect(() => {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth || window.location.pathname !== '/auth/gmail/callback') {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    if (!code || !state) {
+      return;
+    }
+
+    const redirectUri = `${window.location.origin}/auth/gmail/callback`;
+    window.history.replaceState(null, '', '/');
+    setGmailSubmitting(true);
+    setGmailError(null);
+    void completeGmailOAuth(code, state, redirectUri, currentAuth, setAuth)
+      .then((nextStatus) => {
+        setGmailStatus(nextStatus);
+        showToast('Gmail 已連結');
+      })
+      .catch((err) => {
+        setGmailError(err instanceof Error ? err.message : 'Gmail 授權失敗。');
+        setSettingsOpen(true);
+      })
+      .finally(() => {
+        setGmailSubmitting(false);
+      });
+  }, [authSessionKey]);
+
+  async function handleConnectGmail() {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth) return;
+
+    setGmailSubmitting(true);
+    setGmailError(null);
+    try {
+      const redirectUri = `${window.location.origin}/auth/gmail/callback`;
+      const authorizationUrl = await startGmailOAuth(redirectUri, currentAuth, setAuth);
+      window.location.assign(authorizationUrl);
+    } catch (err) {
+      setGmailError(err instanceof Error ? err.message : '無法啟動 Gmail 授權。');
+      setGmailSubmitting(false);
+    }
+  }
+
+  async function handleDisconnectGmail() {
+    const currentAuth = loadStoredAuth() ?? auth;
+    if (!currentAuth) return;
+
+    setGmailSubmitting(true);
+    setGmailError(null);
+    try {
+      const nextStatus = await disconnectGmail(currentAuth, setAuth);
+      setGmailStatus(nextStatus);
+      showToast('已解除 Gmail 連結');
+    } catch (err) {
+      setGmailError(err instanceof Error ? err.message : '解除 Gmail 連結失敗。');
+    } finally {
+      setGmailSubmitting(false);
+    }
   }
 
   function handleRowContextMenu(event: MouseEvent, item: SubscriptionItem) {
@@ -1078,10 +1174,15 @@ export default function App() {
         <SettingsModal
           submitting={settingsSubmitting}
           error={settingsError}
+          gmailStatus={gmailStatus}
+          gmailSubmitting={gmailSubmitting}
+          gmailError={gmailError}
           onClose={() => setSettingsOpen(false)}
           onExport={handleExportJson}
           onImport={handleImportJson}
           onCreateSampleReceipt={handleCreateSampleReceipt}
+          onConnectGmail={handleConnectGmail}
+          onDisconnectGmail={handleDisconnectGmail}
         />
       )}
 
