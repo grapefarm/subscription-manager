@@ -86,20 +86,6 @@ _PROMO_CLAUSE_RE = re.compile(
     r"^(?:try|watch|enjoy|get|upgrade|promo|ad|thanks\s+for\s+trying|想看|試用|免費|感謝試用)\b",
     re.IGNORECASE,
 )
-_BOILERPLATE_UNKNOWN_RE = re.compile(
-    r"^(?:"
-    r"thank(?:s)?\s+you(?:\s|$)"
-    r"|your\s+(?:google\s+play\s+)?(?:subscription|purchase|order|payment)(?:\s|$)"
-    r"|payment\s+(?:received|confirmed|successful)(?:\s|$)"
-    r"|subscription\s+(?:renewal|renewed|confirmed)(?:\s|$)"
-    r"|your\s+google\s+play\s+order(?:\s+receipt)?$"
-    r"|google\s+play(?:\s+order|\s+receipt)?$"
-    r"|order(?:\s+receipt)?$"
-    r"|receipt$|invoice$"
-    r"|感謝您|您的訂閱|已續訂|收據$|訂單$|領収書$"
-    r")",
-    re.IGNORECASE,
-)
 _PURE_MODIFIER_RE = re.compile(
     r"^(?:premium|standard|basic|family|duo|student|individual|lite|plus|pro|plan|base\s+plan|"
     r"annual|yearly|monthly|quarterly|方案|基本方案|個人|家庭|雙人|學生|高級|標準|基本|年繳|月繳)+$",
@@ -156,10 +142,10 @@ def _apply_paren_variant(
     return base_canonical
 
 
-def _find_service_before_amount_in_segmented(segmented: str) -> tuple[str | None, str | None]:
+def _find_service_before_amount_in_segmented(segmented: str) -> str | None:
     amt_match = re.search(_CURRENCY_TOKEN, segmented, re.IGNORECASE)
     if not amt_match:
-        return None, None
+        return None
     before_amount = segmented[: amt_match.start()]
     before_no_gpa = re.sub(r"(?:order|訂單)\s*GPA\.[0-9A-Za-z.-]+", "\n", before_amount, flags=re.IGNORECASE)
     paren_contents: list[str] = []
@@ -184,20 +170,20 @@ def _find_service_before_amount_in_segmented(segmented: str) -> tuple[str | None
     ):
         raw_non_empty.pop()
     if not raw_non_empty:
-        return None, None
+        return None
 
     last_raw = raw_non_empty[-1]
     last_no_parens = placeholder_re.sub(" ", last_raw).strip(" .:-")
     if last_no_parens:
         canonical = _canonical_in_segment(last_no_parens)
         if canonical is not None:
-            return _apply_paren_variant(canonical, last_raw, paren_contents, placeholder_re), last_no_parens
+            return _apply_paren_variant(canonical, last_raw, paren_contents, placeholder_re)
         if _PURE_MODIFIER_RE.match(last_no_parens) and len(raw_non_empty) >= 2:
             prev_no_parens = placeholder_re.sub(" ", raw_non_empty[-2]).strip(" .:-")
             combined_prev = f"{prev_no_parens} {last_no_parens}".strip()
             combined_canonical = _canonical_in_segment(combined_prev)
             if combined_canonical is not None:
-                return combined_canonical, last_no_parens
+                return combined_canonical
 
     for idx_str in placeholder_re.findall(last_raw):
         inner = paren_contents[int(idx_str)].strip("()（） ")
@@ -205,57 +191,26 @@ def _find_service_before_amount_in_segmented(segmented: str) -> tuple[str | None
             continue
         paren_canonical = _canonical_in_segment(inner)
         if paren_canonical is not None:
-            return paren_canonical, last_no_parens
+            return paren_canonical
 
-    return None, last_no_parens
-
-
-_DATE_OR_LABEL_CANDIDATE_RE = re.compile(
-    r"(?:\d{4}[-/年.]\d|^(?:billing|next|date|扣款|下次)\b)",
-    re.IGNORECASE,
-)
-
-
-def _clean_unknown_candidate(raw_candidate: str | None) -> str | None:
-    if not raw_candidate:
-        return None
-    cleaned = raw_candidate.strip(" ,，.。:-：")
-    cleaned = re.sub(r"^(?:order|訂單)\s*(?:number|id|號碼)?\s*[:：]?\s*", "", cleaned, flags=re.IGNORECASE).strip()
-    if (
-        not cleaned
-        or _GARBAGE_ITEM_RE.match(cleaned)
-        or _BOILERPLATE_UNKNOWN_RE.search(cleaned)
-        or _PURE_MODIFIER_RE.match(cleaned)
-        or _DATE_OR_LABEL_CANDIDATE_RE.search(cleaned)
-        or SKIP_RECEIPT_ROW_RE.search(cleaned)
-        or re.match(rf"^(?:{_CURRENCY_TOKEN})", cleaned, re.IGNORECASE)
-    ):
-        return None
-    normalized = _normalize_item_name(cleaned)
-    if (
-        _BOILERPLATE_UNKNOWN_RE.search(normalized)
-        or _PURE_MODIFIER_RE.match(normalized)
-        or _DATE_OR_LABEL_CANDIDATE_RE.search(normalized)
-        or SKIP_RECEIPT_ROW_RE.search(normalized)
-        or normalized == "Google Play"
-        or len(normalized.split()) > 6
-        or re.match(rf"^(?:{_CURRENCY_TOKEN})", normalized, re.IGNORECASE)
-    ):
-        return None
-    return normalized
+    return None
 
 
 def _infer_item_name_from_text(clean_subject: str, clean_body: str, raw_body: str = "") -> str:
     for match in _LABELED_ITEM_ONLY_RE.finditer(clean_body):
         labeled = match.group(1).strip()
-        if _GARBAGE_ITEM_RE.match(labeled) or SKIP_RECEIPT_ROW_RE.search(labeled):
+        if (
+            _GARBAGE_ITEM_RE.match(labeled)
+            or SKIP_RECEIPT_ROW_RE.search(labeled)
+            or re.match(rf"^(?:{_CURRENCY_TOKEN})", labeled, re.IGNORECASE)
+        ):
             continue
         canonical = canonicalize_known_service(labeled)
         if canonical is not None:
             return canonical
-        unknown = _clean_unknown_candidate(labeled)
-        if unknown is not None:
-            return unknown
+        normalized = _normalize_item_name(labeled)
+        if normalized and normalized != "Google Play":
+            return normalized
 
     if re.search(r"youtube[\s-]+tv", clean_subject, re.IGNORECASE):
         return "YouTube TV"
@@ -266,20 +221,16 @@ def _infer_item_name_from_text(clean_subject: str, clean_body: str, raw_body: st
 
     segmented = _segment_body_preserving_blocks(raw_body, break_on_span=True) if raw_body else clean_body
     amt_match = re.search(_CURRENCY_TOKEN, segmented, re.IGNORECASE)
-    unknown_candidate: str | None = None
     if amt_match:
-        canonical, last_no_parens = _find_service_before_amount_in_segmented(segmented)
+        canonical = _find_service_before_amount_in_segmented(segmented)
         if canonical is not None:
             return canonical
-        unknown_candidate = _clean_unknown_candidate(last_no_parens)
 
         if raw_body and "<span" in raw_body.lower():
             segmented_inline_span = _segment_body_preserving_blocks(raw_body, break_on_span=False)
-            canonical_inline, inline_last = _find_service_before_amount_in_segmented(segmented_inline_span)
+            canonical_inline = _find_service_before_amount_in_segmented(segmented_inline_span)
             if canonical_inline is not None:
                 return canonical_inline
-            if unknown_candidate is None:
-                unknown_candidate = _clean_unknown_candidate(inline_last)
 
         # Fallback 1: check same-line text immediately after the first amount
         after_same_line = segmented[amt_match.end():].split("\n", 1)[0]
@@ -288,28 +239,19 @@ def _infer_item_name_from_text(clean_subject: str, clean_body: str, raw_body: st
         after_canonical = canonicalize_known_service(after_first_sentence)
         if after_canonical is not None:
             return after_canonical
-        if unknown_candidate is None:
-            unknown_candidate = _clean_unknown_candidate(after_first_sentence)
 
-    if unknown_candidate is not None:
-        return unknown_candidate
-
-    # Fallback 2: earliest general service presence in body (body ads never decide TV / Kids / Music)
+    # Fallback 2: general service presence in body (matches main order; body ads never decide TV / Kids / Music)
     combined = f"{clean_subject}\n{clean_body}".lower()
-    fallback_hits: list[tuple[int, str]] = []
-    for needle, label in (
-        ("youtube", "YouTube"),
-        ("netflix", "Netflix"),
-        ("spotify", "Spotify"),
-        ("google one", "Google One"),
-        ("chatgpt", "ChatGPT"),
-    ):
-        pos = combined.find(needle)
-        if pos != -1:
-            fallback_hits.append((pos, label))
-    if fallback_hits:
-        fallback_hits.sort(key=lambda item: item[0])
-        return fallback_hits[0][1]
+    if "youtube" in combined:
+        return "YouTube"
+    if "netflix" in combined:
+        return "Netflix"
+    if "spotify" in combined:
+        return "Spotify"
+    if "google one" in combined:
+        return "Google One"
+    if "chatgpt" in combined:
+        return "ChatGPT"
     return "Google Play"
 
 

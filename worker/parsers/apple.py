@@ -89,15 +89,6 @@ def _infer_single_apple_item_name(clean_subject: str, clean_body: str) -> str:
     from_body = canonicalize_known_service(clean_body)
     if from_body is not None:
         return from_body
-
-    amt_match = re.search(_CURRENCY_TOKEN, clean_body, re.IGNORECASE)
-    if amt_match:
-        before = clean_body[: amt_match.start()].strip(" .:-")
-        last_part = re.split(r"[\r\n!?。！？]+|\.(?!\d)", before)[-1].strip(" .:-")
-        if last_part and not _GARBAGE_APPLE_ITEM_RE.match(last_part) and not SKIP_RECEIPT_ROW_RE.search(last_part):
-            normalized = _normalize_apple_item_name(last_part)
-            if normalized and normalized != "Apple":
-                return normalized
     return "Apple"
 
 

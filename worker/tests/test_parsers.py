@@ -1021,10 +1021,19 @@ def test_google_play_unlabeled_ignores_leading_ads_and_greetings_before_amount()
 
 
 def test_pr10a_unknown_services_trailing_currency_and_sales_tax_whole_row() -> None:
-    disney = parse_email_by_sender(
+    disney_unlabeled = parse_email_by_sender(
         sender="Google Play <googleplay-noreply@google.com>",
         subject="Your Google Play Order Receipt",
         body="Order GPA.7777. Disney+ NT$270. Billing date: 2026-12-16.",
+        gmail_message_id="msg-gp-disney-unlabeled",
+    )
+    assert len(disney_unlabeled) == 1
+    assert disney_unlabeled[0].item_name == "Google Play"
+
+    disney = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.7777. Item: Disney+ NT$270. Billing date: 2026-12-16.",
         gmail_message_id="msg-gp-disney",
     )
     assert len(disney) == 1
@@ -1112,14 +1121,14 @@ def test_pr10a_round14_deferred_boundary_cases() -> None:
 
 
 def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amount() -> None:
-    # 3. Unknown services are not hijacked by body ads
+    # 3. Labeled unknown services are not hijacked by body ads
     unknown_cases = [
-        ("Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
-        ("Thanks for trying YouTube! Billing date: 2026-12-16. Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
-        ("Try Spotify Premium. Billing date: 2026-12-16. Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
+        ("Item: Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
+        ("Thanks for trying YouTube! Billing date: 2026-12-16. Item: Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
+        ("Try Spotify Premium. Billing date: 2026-12-16. Item: Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
         # 4. Trailing punctuation stripped after plan removal
-        ("Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
-        ("Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
+        ("Item: Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
+        ("Item: Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
     ]
     for body, expected_name, msg_id in unknown_cases:
         records = parse_email_by_sender(
@@ -1313,19 +1322,19 @@ def test_pr10a_round3_billing_date_candidate_long_names_english_dates_and_inline
     assert len(gp_billing_after) == 1
     assert gp_billing_after[0].item_name == "Google One"
 
-    # 2. Normal 4+ word names and names containing payment/purchase/receipt/etc. are preserved
+    # 2. Normal 4+ word names and names containing payment/purchase/receipt/etc. are preserved when labeled
     preserved_names = [
-        ("Total War: Warhammer III NT$1,290. Billing date: 2026-12-16.", "Total War: Warhammer III", "msg-r3-n1"),
-        ("The New York Times NT$150. Billing date: 2026-12-16.", "The New York Times", "msg-r3-n2"),
-        ("Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r3-n3"),
-        ("Invoice Maker NT$120. Billing date: 2026-12-16.", "Invoice Maker", "msg-r3-n4"),
-        ("Receipt Scanner NT$90. Billing date: 2026-12-16.", "Receipt Scanner", "msg-r3-n5"),
-        ("Purchase Tracker NT$90. Billing date: 2026-12-16.", "Purchase Tracker", "msg-r3-n6"),
-        ("Renewal Reminder NT$60. Billing date: 2026-12-16.", "Renewal Reminder", "msg-r3-n7"),
-        ("Subscribing Club NT$150. Billing date: 2026-12-16.", "Subscribing Club", "msg-r3-n8"),
-        ("付款管家 NT$90，扣款日：2026-12-16", "付款管家", "msg-r3-n9"),
-        ("感謝祭 NT$300，扣款日：2026-12-16", "感謝祭", "msg-r3-n10"),
-        ("您的健身 NT$499，扣款日：2026-12-16", "您的健身", "msg-r3-n11"),
+        ("Item: Total War: Warhammer III NT$1,290. Billing date: 2026-12-16.", "Total War: Warhammer III", "msg-r3-n1"),
+        ("Item: The New York Times NT$150. Billing date: 2026-12-16.", "The New York Times", "msg-r3-n2"),
+        ("Item: Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r3-n3"),
+        ("Item: Invoice Maker NT$120. Billing date: 2026-12-16.", "Invoice Maker", "msg-r3-n4"),
+        ("Item: Receipt Scanner NT$90. Billing date: 2026-12-16.", "Receipt Scanner", "msg-r3-n5"),
+        ("Item: Purchase Tracker NT$90. Billing date: 2026-12-16.", "Purchase Tracker", "msg-r3-n6"),
+        ("Item: Renewal Reminder NT$60. Billing date: 2026-12-16.", "Renewal Reminder", "msg-r3-n7"),
+        ("Item: Subscribing Club NT$150. Billing date: 2026-12-16.", "Subscribing Club", "msg-r3-n8"),
+        ("品項：付款管家 NT$90，扣款日：2026-12-16", "付款管家", "msg-r3-n9"),
+        ("品項：感謝祭 NT$300，扣款日：2026-12-16", "感謝祭", "msg-r3-n10"),
+        ("品項：您的健身 NT$499，扣款日：2026-12-16", "您的健身", "msg-r3-n11"),
     ]
     for body, expected_name, msg_id in preserved_names:
         recs = parse_email_by_sender(
@@ -1389,6 +1398,57 @@ def test_pr10a_round3_billing_date_candidate_long_names_english_dates_and_inline
     assert len(apple_inline) == 1
     assert apple_inline[0].item_name == "Apple Music"
     assert apple_inline[0].amount == Decimal("165.00")
+
+
+def test_pr10a_round4_option_a_unlabeled_fallback_and_month_dots() -> None:
+    # Unlabeled free-text only matches known services; unknown falls back to provider
+    unlabeled_cases = [
+        ("Your Google Play Order Receipt", "Order GPA.7777. Disney+ NT$270. Billing date: 2026-12-16.", "Google Play", "msg-r4-u1"),
+        ("Your YouTube Premium receipt from Google Play", "Thanks for your order! NT$199. Billing date: 2026-12-16.", "YouTube", "msg-r4-u2"),
+        ("Your Google Play Order Receipt", "Payment confirmation NT$199. Spotify. Billing date: 2026-12-16.", "Spotify", "msg-r4-u3"),
+        ("Google Play 訂單收據", "付款成功 NT$199 + YouTube Premium。扣款日：2026-12-16", "YouTube", "msg-r4-u4"),
+    ]
+    for subject, body, expected_name, msg_id in unlabeled_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject=subject,
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # Labeled unknown services preserve original names
+    labeled_cases = [
+        ("Item: Disney+ Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-r4-l1"),
+        ("Item: Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r4-l2"),
+        ("<table><tr><td>Total War: Warhammer III</td><td>NT$1,290</td></tr></table><p>Billing date: 2026-12-16</p>", "Total War: Warhammer III", "msg-r4-l3"),
+    ]
+    for body, expected_name, msg_id in labeled_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # Dec. and Sept date formats must not be parsed as amounts
+    for date_str, msg_id in [
+        ("Spotify Dec. 20, 2026 TWD 165", "msg-r4-d1"),
+        ("Spotify Sept 20, 2026 TWD 165", "msg-r4-d2"),
+    ]:
+        recs = parse_email_by_sender(
+            sender="Spotify <no-reply@spotify.com>",
+            subject="Your Spotify receipt",
+            body=date_str,
+            gmail_message_id=msg_id,
+            received_date=date(2026, 12, 20),
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].amount == Decimal("165.00")
+        assert recs[0].currency == "TWD"
 
 
 def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> None:
@@ -1439,10 +1499,19 @@ def test_google_play_unlabeled_inline_span_service_names_two_pass() -> None:
 
 
 def test_pr10a_unknown_services_trailing_currency_and_sales_tax_whole_row() -> None:
-    disney = parse_email_by_sender(
+    disney_unlabeled = parse_email_by_sender(
         sender="Google Play <googleplay-noreply@google.com>",
         subject="Your Google Play Order Receipt",
         body="Order GPA.7777. Disney+ NT$270. Billing date: 2026-12-16.",
+        gmail_message_id="msg-gp-disney-unlabeled",
+    )
+    assert len(disney_unlabeled) == 1
+    assert disney_unlabeled[0].item_name == "Google Play"
+
+    disney = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.7777. Item: Disney+ NT$270. Billing date: 2026-12-16.",
         gmail_message_id="msg-gp-disney",
     )
     assert len(disney) == 1
@@ -1530,14 +1599,14 @@ def test_pr10a_round14_deferred_boundary_cases() -> None:
 
 
 def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amount() -> None:
-    # 3. Unknown services are not hijacked by body ads
+    # 3. Labeled unknown services are not hijacked by body ads
     unknown_cases = [
-        ("Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
-        ("Thanks for trying YouTube! Billing date: 2026-12-16. Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
-        ("Try Spotify Premium. Billing date: 2026-12-16. Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
+        ("Item: Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
+        ("Thanks for trying YouTube! Billing date: 2026-12-16. Item: Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
+        ("Try Spotify Premium. Billing date: 2026-12-16. Item: Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
         # 4. Trailing punctuation stripped after plan removal
-        ("Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
-        ("Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
+        ("Item: Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
+        ("Item: Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
     ]
     for body, expected_name, msg_id in unknown_cases:
         records = parse_email_by_sender(
@@ -1731,19 +1800,19 @@ def test_pr10a_round3_billing_date_candidate_long_names_english_dates_and_inline
     assert len(gp_billing_after) == 1
     assert gp_billing_after[0].item_name == "Google One"
 
-    # 2. Normal 4+ word names and names containing payment/purchase/receipt/etc. are preserved
+    # 2. Normal 4+ word names and names containing payment/purchase/receipt/etc. are preserved when labeled
     preserved_names = [
-        ("Total War: Warhammer III NT$1,290. Billing date: 2026-12-16.", "Total War: Warhammer III", "msg-r3-n1"),
-        ("The New York Times NT$150. Billing date: 2026-12-16.", "The New York Times", "msg-r3-n2"),
-        ("Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r3-n3"),
-        ("Invoice Maker NT$120. Billing date: 2026-12-16.", "Invoice Maker", "msg-r3-n4"),
-        ("Receipt Scanner NT$90. Billing date: 2026-12-16.", "Receipt Scanner", "msg-r3-n5"),
-        ("Purchase Tracker NT$90. Billing date: 2026-12-16.", "Purchase Tracker", "msg-r3-n6"),
-        ("Renewal Reminder NT$60. Billing date: 2026-12-16.", "Renewal Reminder", "msg-r3-n7"),
-        ("Subscribing Club NT$150. Billing date: 2026-12-16.", "Subscribing Club", "msg-r3-n8"),
-        ("付款管家 NT$90，扣款日：2026-12-16", "付款管家", "msg-r3-n9"),
-        ("感謝祭 NT$300，扣款日：2026-12-16", "感謝祭", "msg-r3-n10"),
-        ("您的健身 NT$499，扣款日：2026-12-16", "您的健身", "msg-r3-n11"),
+        ("Item: Total War: Warhammer III NT$1,290. Billing date: 2026-12-16.", "Total War: Warhammer III", "msg-r3-n1"),
+        ("Item: The New York Times NT$150. Billing date: 2026-12-16.", "The New York Times", "msg-r3-n2"),
+        ("Item: Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r3-n3"),
+        ("Item: Invoice Maker NT$120. Billing date: 2026-12-16.", "Invoice Maker", "msg-r3-n4"),
+        ("Item: Receipt Scanner NT$90. Billing date: 2026-12-16.", "Receipt Scanner", "msg-r3-n5"),
+        ("Item: Purchase Tracker NT$90. Billing date: 2026-12-16.", "Purchase Tracker", "msg-r3-n6"),
+        ("Item: Renewal Reminder NT$60. Billing date: 2026-12-16.", "Renewal Reminder", "msg-r3-n7"),
+        ("Item: Subscribing Club NT$150. Billing date: 2026-12-16.", "Subscribing Club", "msg-r3-n8"),
+        ("品項：付款管家 NT$90，扣款日：2026-12-16", "付款管家", "msg-r3-n9"),
+        ("品項：感謝祭 NT$300，扣款日：2026-12-16", "感謝祭", "msg-r3-n10"),
+        ("品項：您的健身 NT$499，扣款日：2026-12-16", "您的健身", "msg-r3-n11"),
     ]
     for body, expected_name, msg_id in preserved_names:
         recs = parse_email_by_sender(
@@ -1807,6 +1876,57 @@ def test_pr10a_round3_billing_date_candidate_long_names_english_dates_and_inline
     assert len(apple_inline) == 1
     assert apple_inline[0].item_name == "Apple Music"
     assert apple_inline[0].amount == Decimal("165.00")
+
+
+def test_pr10a_round4_option_a_unlabeled_fallback_and_month_dots() -> None:
+    # Unlabeled free-text only matches known services; unknown falls back to provider
+    unlabeled_cases = [
+        ("Your Google Play Order Receipt", "Order GPA.7777. Disney+ NT$270. Billing date: 2026-12-16.", "Google Play", "msg-r4-u1"),
+        ("Your YouTube Premium receipt from Google Play", "Thanks for your order! NT$199. Billing date: 2026-12-16.", "YouTube", "msg-r4-u2"),
+        ("Your Google Play Order Receipt", "Payment confirmation NT$199. Spotify. Billing date: 2026-12-16.", "Spotify", "msg-r4-u3"),
+        ("Google Play 訂單收據", "付款成功 NT$199 + YouTube Premium。扣款日：2026-12-16", "YouTube", "msg-r4-u4"),
+    ]
+    for subject, body, expected_name, msg_id in unlabeled_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject=subject,
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # Labeled unknown services preserve original names
+    labeled_cases = [
+        ("Item: Disney+ Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-r4-l1"),
+        ("Item: Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r4-l2"),
+        ("<table><tr><td>Total War: Warhammer III</td><td>NT$1,290</td></tr></table><p>Billing date: 2026-12-16</p>", "Total War: Warhammer III", "msg-r4-l3"),
+    ]
+    for body, expected_name, msg_id in labeled_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # Dec. and Sept date formats must not be parsed as amounts
+    for date_str, msg_id in [
+        ("Spotify Dec. 20, 2026 TWD 165", "msg-r4-d1"),
+        ("Spotify Sept 20, 2026 TWD 165", "msg-r4-d2"),
+    ]:
+        recs = parse_email_by_sender(
+            sender="Spotify <no-reply@spotify.com>",
+            subject="Your Spotify receipt",
+            body=date_str,
+            gmail_message_id=msg_id,
+            received_date=date(2026, 12, 20),
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].amount == Decimal("165.00")
+        assert recs[0].currency == "TWD"
 
 
 def test_google_play_unlabeled_skips_amount_labels_and_splits_colon_dash_question_ads() -> None:
@@ -1832,10 +1952,19 @@ def test_google_play_unlabeled_skips_amount_labels_and_splits_colon_dash_questio
 
 
 def test_pr10a_unknown_services_trailing_currency_and_sales_tax_whole_row() -> None:
-    disney = parse_email_by_sender(
+    disney_unlabeled = parse_email_by_sender(
         sender="Google Play <googleplay-noreply@google.com>",
         subject="Your Google Play Order Receipt",
         body="Order GPA.7777. Disney+ NT$270. Billing date: 2026-12-16.",
+        gmail_message_id="msg-gp-disney-unlabeled",
+    )
+    assert len(disney_unlabeled) == 1
+    assert disney_unlabeled[0].item_name == "Google Play"
+
+    disney = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.7777. Item: Disney+ NT$270. Billing date: 2026-12-16.",
         gmail_message_id="msg-gp-disney",
     )
     assert len(disney) == 1
@@ -1923,14 +2052,14 @@ def test_pr10a_round14_deferred_boundary_cases() -> None:
 
 
 def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amount() -> None:
-    # 3. Unknown services are not hijacked by body ads
+    # 3. Labeled unknown services are not hijacked by body ads
     unknown_cases = [
-        ("Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
-        ("Thanks for trying YouTube! Billing date: 2026-12-16. Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
-        ("Try Spotify Premium. Billing date: 2026-12-16. Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
+        ("Item: Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
+        ("Thanks for trying YouTube! Billing date: 2026-12-16. Item: Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
+        ("Try Spotify Premium. Billing date: 2026-12-16. Item: Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
         # 4. Trailing punctuation stripped after plan removal
-        ("Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
-        ("Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
+        ("Item: Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
+        ("Item: Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
     ]
     for body, expected_name, msg_id in unknown_cases:
         records = parse_email_by_sender(
@@ -2124,19 +2253,19 @@ def test_pr10a_round3_billing_date_candidate_long_names_english_dates_and_inline
     assert len(gp_billing_after) == 1
     assert gp_billing_after[0].item_name == "Google One"
 
-    # 2. Normal 4+ word names and names containing payment/purchase/receipt/etc. are preserved
+    # 2. Normal 4+ word names and names containing payment/purchase/receipt/etc. are preserved when labeled
     preserved_names = [
-        ("Total War: Warhammer III NT$1,290. Billing date: 2026-12-16.", "Total War: Warhammer III", "msg-r3-n1"),
-        ("The New York Times NT$150. Billing date: 2026-12-16.", "The New York Times", "msg-r3-n2"),
-        ("Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r3-n3"),
-        ("Invoice Maker NT$120. Billing date: 2026-12-16.", "Invoice Maker", "msg-r3-n4"),
-        ("Receipt Scanner NT$90. Billing date: 2026-12-16.", "Receipt Scanner", "msg-r3-n5"),
-        ("Purchase Tracker NT$90. Billing date: 2026-12-16.", "Purchase Tracker", "msg-r3-n6"),
-        ("Renewal Reminder NT$60. Billing date: 2026-12-16.", "Renewal Reminder", "msg-r3-n7"),
-        ("Subscribing Club NT$150. Billing date: 2026-12-16.", "Subscribing Club", "msg-r3-n8"),
-        ("付款管家 NT$90，扣款日：2026-12-16", "付款管家", "msg-r3-n9"),
-        ("感謝祭 NT$300，扣款日：2026-12-16", "感謝祭", "msg-r3-n10"),
-        ("您的健身 NT$499，扣款日：2026-12-16", "您的健身", "msg-r3-n11"),
+        ("Item: Total War: Warhammer III NT$1,290. Billing date: 2026-12-16.", "Total War: Warhammer III", "msg-r3-n1"),
+        ("Item: The New York Times NT$150. Billing date: 2026-12-16.", "The New York Times", "msg-r3-n2"),
+        ("Item: Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r3-n3"),
+        ("Item: Invoice Maker NT$120. Billing date: 2026-12-16.", "Invoice Maker", "msg-r3-n4"),
+        ("Item: Receipt Scanner NT$90. Billing date: 2026-12-16.", "Receipt Scanner", "msg-r3-n5"),
+        ("Item: Purchase Tracker NT$90. Billing date: 2026-12-16.", "Purchase Tracker", "msg-r3-n6"),
+        ("Item: Renewal Reminder NT$60. Billing date: 2026-12-16.", "Renewal Reminder", "msg-r3-n7"),
+        ("Item: Subscribing Club NT$150. Billing date: 2026-12-16.", "Subscribing Club", "msg-r3-n8"),
+        ("品項：付款管家 NT$90，扣款日：2026-12-16", "付款管家", "msg-r3-n9"),
+        ("品項：感謝祭 NT$300，扣款日：2026-12-16", "感謝祭", "msg-r3-n10"),
+        ("品項：您的健身 NT$499，扣款日：2026-12-16", "您的健身", "msg-r3-n11"),
     ]
     for body, expected_name, msg_id in preserved_names:
         recs = parse_email_by_sender(
@@ -2200,6 +2329,57 @@ def test_pr10a_round3_billing_date_candidate_long_names_english_dates_and_inline
     assert len(apple_inline) == 1
     assert apple_inline[0].item_name == "Apple Music"
     assert apple_inline[0].amount == Decimal("165.00")
+
+
+def test_pr10a_round4_option_a_unlabeled_fallback_and_month_dots() -> None:
+    # Unlabeled free-text only matches known services; unknown falls back to provider
+    unlabeled_cases = [
+        ("Your Google Play Order Receipt", "Order GPA.7777. Disney+ NT$270. Billing date: 2026-12-16.", "Google Play", "msg-r4-u1"),
+        ("Your YouTube Premium receipt from Google Play", "Thanks for your order! NT$199. Billing date: 2026-12-16.", "YouTube", "msg-r4-u2"),
+        ("Your Google Play Order Receipt", "Payment confirmation NT$199. Spotify. Billing date: 2026-12-16.", "Spotify", "msg-r4-u3"),
+        ("Google Play 訂單收據", "付款成功 NT$199 + YouTube Premium。扣款日：2026-12-16", "YouTube", "msg-r4-u4"),
+    ]
+    for subject, body, expected_name, msg_id in unlabeled_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject=subject,
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # Labeled unknown services preserve original names
+    labeled_cases = [
+        ("Item: Disney+ Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-r4-l1"),
+        ("Item: Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r4-l2"),
+        ("<table><tr><td>Total War: Warhammer III</td><td>NT$1,290</td></tr></table><p>Billing date: 2026-12-16</p>", "Total War: Warhammer III", "msg-r4-l3"),
+    ]
+    for body, expected_name, msg_id in labeled_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # Dec. and Sept date formats must not be parsed as amounts
+    for date_str, msg_id in [
+        ("Spotify Dec. 20, 2026 TWD 165", "msg-r4-d1"),
+        ("Spotify Sept 20, 2026 TWD 165", "msg-r4-d2"),
+    ]:
+        recs = parse_email_by_sender(
+            sender="Spotify <no-reply@spotify.com>",
+            subject="Your Spotify receipt",
+            body=date_str,
+            gmail_message_id=msg_id,
+            received_date=date(2026, 12, 20),
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].amount == Decimal("165.00")
+        assert recs[0].currency == "TWD"
 
 
 def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> None:
@@ -2250,10 +2430,19 @@ def test_google_play_unlabeled_inline_span_service_names_two_pass() -> None:
 
 
 def test_pr10a_unknown_services_trailing_currency_and_sales_tax_whole_row() -> None:
-    disney = parse_email_by_sender(
+    disney_unlabeled = parse_email_by_sender(
         sender="Google Play <googleplay-noreply@google.com>",
         subject="Your Google Play Order Receipt",
         body="Order GPA.7777. Disney+ NT$270. Billing date: 2026-12-16.",
+        gmail_message_id="msg-gp-disney-unlabeled",
+    )
+    assert len(disney_unlabeled) == 1
+    assert disney_unlabeled[0].item_name == "Google Play"
+
+    disney = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.7777. Item: Disney+ NT$270. Billing date: 2026-12-16.",
         gmail_message_id="msg-gp-disney",
     )
     assert len(disney) == 1
@@ -2341,14 +2530,14 @@ def test_pr10a_round14_deferred_boundary_cases() -> None:
 
 
 def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amount() -> None:
-    # 3. Unknown services are not hijacked by body ads
+    # 3. Labeled unknown services are not hijacked by body ads
     unknown_cases = [
-        ("Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
-        ("Thanks for trying YouTube! Billing date: 2026-12-16. Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
-        ("Try Spotify Premium. Billing date: 2026-12-16. Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
+        ("Item: Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
+        ("Thanks for trying YouTube! Billing date: 2026-12-16. Item: Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
+        ("Try Spotify Premium. Billing date: 2026-12-16. Item: Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
         # 4. Trailing punctuation stripped after plan removal
-        ("Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
-        ("Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
+        ("Item: Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
+        ("Item: Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
     ]
     for body, expected_name, msg_id in unknown_cases:
         records = parse_email_by_sender(
@@ -2542,19 +2731,19 @@ def test_pr10a_round3_billing_date_candidate_long_names_english_dates_and_inline
     assert len(gp_billing_after) == 1
     assert gp_billing_after[0].item_name == "Google One"
 
-    # 2. Normal 4+ word names and names containing payment/purchase/receipt/etc. are preserved
+    # 2. Normal 4+ word names and names containing payment/purchase/receipt/etc. are preserved when labeled
     preserved_names = [
-        ("Total War: Warhammer III NT$1,290. Billing date: 2026-12-16.", "Total War: Warhammer III", "msg-r3-n1"),
-        ("The New York Times NT$150. Billing date: 2026-12-16.", "The New York Times", "msg-r3-n2"),
-        ("Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r3-n3"),
-        ("Invoice Maker NT$120. Billing date: 2026-12-16.", "Invoice Maker", "msg-r3-n4"),
-        ("Receipt Scanner NT$90. Billing date: 2026-12-16.", "Receipt Scanner", "msg-r3-n5"),
-        ("Purchase Tracker NT$90. Billing date: 2026-12-16.", "Purchase Tracker", "msg-r3-n6"),
-        ("Renewal Reminder NT$60. Billing date: 2026-12-16.", "Renewal Reminder", "msg-r3-n7"),
-        ("Subscribing Club NT$150. Billing date: 2026-12-16.", "Subscribing Club", "msg-r3-n8"),
-        ("付款管家 NT$90，扣款日：2026-12-16", "付款管家", "msg-r3-n9"),
-        ("感謝祭 NT$300，扣款日：2026-12-16", "感謝祭", "msg-r3-n10"),
-        ("您的健身 NT$499，扣款日：2026-12-16", "您的健身", "msg-r3-n11"),
+        ("Item: Total War: Warhammer III NT$1,290. Billing date: 2026-12-16.", "Total War: Warhammer III", "msg-r3-n1"),
+        ("Item: The New York Times NT$150. Billing date: 2026-12-16.", "The New York Times", "msg-r3-n2"),
+        ("Item: Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r3-n3"),
+        ("Item: Invoice Maker NT$120. Billing date: 2026-12-16.", "Invoice Maker", "msg-r3-n4"),
+        ("Item: Receipt Scanner NT$90. Billing date: 2026-12-16.", "Receipt Scanner", "msg-r3-n5"),
+        ("Item: Purchase Tracker NT$90. Billing date: 2026-12-16.", "Purchase Tracker", "msg-r3-n6"),
+        ("Item: Renewal Reminder NT$60. Billing date: 2026-12-16.", "Renewal Reminder", "msg-r3-n7"),
+        ("Item: Subscribing Club NT$150. Billing date: 2026-12-16.", "Subscribing Club", "msg-r3-n8"),
+        ("品項：付款管家 NT$90，扣款日：2026-12-16", "付款管家", "msg-r3-n9"),
+        ("品項：感謝祭 NT$300，扣款日：2026-12-16", "感謝祭", "msg-r3-n10"),
+        ("品項：您的健身 NT$499，扣款日：2026-12-16", "您的健身", "msg-r3-n11"),
     ]
     for body, expected_name, msg_id in preserved_names:
         recs = parse_email_by_sender(
@@ -2618,6 +2807,57 @@ def test_pr10a_round3_billing_date_candidate_long_names_english_dates_and_inline
     assert len(apple_inline) == 1
     assert apple_inline[0].item_name == "Apple Music"
     assert apple_inline[0].amount == Decimal("165.00")
+
+
+def test_pr10a_round4_option_a_unlabeled_fallback_and_month_dots() -> None:
+    # Unlabeled free-text only matches known services; unknown falls back to provider
+    unlabeled_cases = [
+        ("Your Google Play Order Receipt", "Order GPA.7777. Disney+ NT$270. Billing date: 2026-12-16.", "Google Play", "msg-r4-u1"),
+        ("Your YouTube Premium receipt from Google Play", "Thanks for your order! NT$199. Billing date: 2026-12-16.", "YouTube", "msg-r4-u2"),
+        ("Your Google Play Order Receipt", "Payment confirmation NT$199. Spotify. Billing date: 2026-12-16.", "Spotify", "msg-r4-u3"),
+        ("Google Play 訂單收據", "付款成功 NT$199 + YouTube Premium。扣款日：2026-12-16", "YouTube", "msg-r4-u4"),
+    ]
+    for subject, body, expected_name, msg_id in unlabeled_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject=subject,
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # Labeled unknown services preserve original names
+    labeled_cases = [
+        ("Item: Disney+ Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-r4-l1"),
+        ("Item: Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r4-l2"),
+        ("<table><tr><td>Total War: Warhammer III</td><td>NT$1,290</td></tr></table><p>Billing date: 2026-12-16</p>", "Total War: Warhammer III", "msg-r4-l3"),
+    ]
+    for body, expected_name, msg_id in labeled_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # Dec. and Sept date formats must not be parsed as amounts
+    for date_str, msg_id in [
+        ("Spotify Dec. 20, 2026 TWD 165", "msg-r4-d1"),
+        ("Spotify Sept 20, 2026 TWD 165", "msg-r4-d2"),
+    ]:
+        recs = parse_email_by_sender(
+            sender="Spotify <no-reply@spotify.com>",
+            subject="Your Spotify receipt",
+            body=date_str,
+            gmail_message_id=msg_id,
+            received_date=date(2026, 12, 20),
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].amount == Decimal("165.00")
+        assert recs[0].currency == "TWD"
 
     non_period_ad_cases = [
         ("Try YouTube TV: YouTube Premium NT$199. Billing date: 2026-12-16.", "msg-gp-ad-colon"),
@@ -2694,10 +2934,19 @@ def test_google_play_unlabeled_diverse_modifiers_parens_and_amount_first_fallbac
 
 
 def test_pr10a_unknown_services_trailing_currency_and_sales_tax_whole_row() -> None:
-    disney = parse_email_by_sender(
+    disney_unlabeled = parse_email_by_sender(
         sender="Google Play <googleplay-noreply@google.com>",
         subject="Your Google Play Order Receipt",
         body="Order GPA.7777. Disney+ NT$270. Billing date: 2026-12-16.",
+        gmail_message_id="msg-gp-disney-unlabeled",
+    )
+    assert len(disney_unlabeled) == 1
+    assert disney_unlabeled[0].item_name == "Google Play"
+
+    disney = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.7777. Item: Disney+ NT$270. Billing date: 2026-12-16.",
         gmail_message_id="msg-gp-disney",
     )
     assert len(disney) == 1
@@ -2785,14 +3034,14 @@ def test_pr10a_round14_deferred_boundary_cases() -> None:
 
 
 def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amount() -> None:
-    # 3. Unknown services are not hijacked by body ads
+    # 3. Labeled unknown services are not hijacked by body ads
     unknown_cases = [
-        ("Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
-        ("Thanks for trying YouTube! Billing date: 2026-12-16. Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
-        ("Try Spotify Premium. Billing date: 2026-12-16. Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
+        ("Item: Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
+        ("Thanks for trying YouTube! Billing date: 2026-12-16. Item: Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
+        ("Try Spotify Premium. Billing date: 2026-12-16. Item: Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
         # 4. Trailing punctuation stripped after plan removal
-        ("Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
-        ("Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
+        ("Item: Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
+        ("Item: Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
     ]
     for body, expected_name, msg_id in unknown_cases:
         records = parse_email_by_sender(
@@ -2986,19 +3235,19 @@ def test_pr10a_round3_billing_date_candidate_long_names_english_dates_and_inline
     assert len(gp_billing_after) == 1
     assert gp_billing_after[0].item_name == "Google One"
 
-    # 2. Normal 4+ word names and names containing payment/purchase/receipt/etc. are preserved
+    # 2. Normal 4+ word names and names containing payment/purchase/receipt/etc. are preserved when labeled
     preserved_names = [
-        ("Total War: Warhammer III NT$1,290. Billing date: 2026-12-16.", "Total War: Warhammer III", "msg-r3-n1"),
-        ("The New York Times NT$150. Billing date: 2026-12-16.", "The New York Times", "msg-r3-n2"),
-        ("Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r3-n3"),
-        ("Invoice Maker NT$120. Billing date: 2026-12-16.", "Invoice Maker", "msg-r3-n4"),
-        ("Receipt Scanner NT$90. Billing date: 2026-12-16.", "Receipt Scanner", "msg-r3-n5"),
-        ("Purchase Tracker NT$90. Billing date: 2026-12-16.", "Purchase Tracker", "msg-r3-n6"),
-        ("Renewal Reminder NT$60. Billing date: 2026-12-16.", "Renewal Reminder", "msg-r3-n7"),
-        ("Subscribing Club NT$150. Billing date: 2026-12-16.", "Subscribing Club", "msg-r3-n8"),
-        ("付款管家 NT$90，扣款日：2026-12-16", "付款管家", "msg-r3-n9"),
-        ("感謝祭 NT$300，扣款日：2026-12-16", "感謝祭", "msg-r3-n10"),
-        ("您的健身 NT$499，扣款日：2026-12-16", "您的健身", "msg-r3-n11"),
+        ("Item: Total War: Warhammer III NT$1,290. Billing date: 2026-12-16.", "Total War: Warhammer III", "msg-r3-n1"),
+        ("Item: The New York Times NT$150. Billing date: 2026-12-16.", "The New York Times", "msg-r3-n2"),
+        ("Item: Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r3-n3"),
+        ("Item: Invoice Maker NT$120. Billing date: 2026-12-16.", "Invoice Maker", "msg-r3-n4"),
+        ("Item: Receipt Scanner NT$90. Billing date: 2026-12-16.", "Receipt Scanner", "msg-r3-n5"),
+        ("Item: Purchase Tracker NT$90. Billing date: 2026-12-16.", "Purchase Tracker", "msg-r3-n6"),
+        ("Item: Renewal Reminder NT$60. Billing date: 2026-12-16.", "Renewal Reminder", "msg-r3-n7"),
+        ("Item: Subscribing Club NT$150. Billing date: 2026-12-16.", "Subscribing Club", "msg-r3-n8"),
+        ("品項：付款管家 NT$90，扣款日：2026-12-16", "付款管家", "msg-r3-n9"),
+        ("品項：感謝祭 NT$300，扣款日：2026-12-16", "感謝祭", "msg-r3-n10"),
+        ("品項：您的健身 NT$499，扣款日：2026-12-16", "您的健身", "msg-r3-n11"),
     ]
     for body, expected_name, msg_id in preserved_names:
         recs = parse_email_by_sender(
@@ -3062,6 +3311,57 @@ def test_pr10a_round3_billing_date_candidate_long_names_english_dates_and_inline
     assert len(apple_inline) == 1
     assert apple_inline[0].item_name == "Apple Music"
     assert apple_inline[0].amount == Decimal("165.00")
+
+
+def test_pr10a_round4_option_a_unlabeled_fallback_and_month_dots() -> None:
+    # Unlabeled free-text only matches known services; unknown falls back to provider
+    unlabeled_cases = [
+        ("Your Google Play Order Receipt", "Order GPA.7777. Disney+ NT$270. Billing date: 2026-12-16.", "Google Play", "msg-r4-u1"),
+        ("Your YouTube Premium receipt from Google Play", "Thanks for your order! NT$199. Billing date: 2026-12-16.", "YouTube", "msg-r4-u2"),
+        ("Your Google Play Order Receipt", "Payment confirmation NT$199. Spotify. Billing date: 2026-12-16.", "Spotify", "msg-r4-u3"),
+        ("Google Play 訂單收據", "付款成功 NT$199 + YouTube Premium。扣款日：2026-12-16", "YouTube", "msg-r4-u4"),
+    ]
+    for subject, body, expected_name, msg_id in unlabeled_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject=subject,
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # Labeled unknown services preserve original names
+    labeled_cases = [
+        ("Item: Disney+ Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-r4-l1"),
+        ("Item: Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r4-l2"),
+        ("<table><tr><td>Total War: Warhammer III</td><td>NT$1,290</td></tr></table><p>Billing date: 2026-12-16</p>", "Total War: Warhammer III", "msg-r4-l3"),
+    ]
+    for body, expected_name, msg_id in labeled_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # Dec. and Sept date formats must not be parsed as amounts
+    for date_str, msg_id in [
+        ("Spotify Dec. 20, 2026 TWD 165", "msg-r4-d1"),
+        ("Spotify Sept 20, 2026 TWD 165", "msg-r4-d2"),
+    ]:
+        recs = parse_email_by_sender(
+            sender="Spotify <no-reply@spotify.com>",
+            subject="Your Spotify receipt",
+            body=date_str,
+            gmail_message_id=msg_id,
+            received_date=date(2026, 12, 20),
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].amount == Decimal("165.00")
+        assert recs[0].currency == "TWD"
 
 
 def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> None:
@@ -3112,10 +3412,19 @@ def test_google_play_unlabeled_inline_span_service_names_two_pass() -> None:
 
 
 def test_pr10a_unknown_services_trailing_currency_and_sales_tax_whole_row() -> None:
-    disney = parse_email_by_sender(
+    disney_unlabeled = parse_email_by_sender(
         sender="Google Play <googleplay-noreply@google.com>",
         subject="Your Google Play Order Receipt",
         body="Order GPA.7777. Disney+ NT$270. Billing date: 2026-12-16.",
+        gmail_message_id="msg-gp-disney-unlabeled",
+    )
+    assert len(disney_unlabeled) == 1
+    assert disney_unlabeled[0].item_name == "Google Play"
+
+    disney = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.7777. Item: Disney+ NT$270. Billing date: 2026-12-16.",
         gmail_message_id="msg-gp-disney",
     )
     assert len(disney) == 1
@@ -3203,14 +3512,14 @@ def test_pr10a_round14_deferred_boundary_cases() -> None:
 
 
 def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amount() -> None:
-    # 3. Unknown services are not hijacked by body ads
+    # 3. Labeled unknown services are not hijacked by body ads
     unknown_cases = [
-        ("Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
-        ("Thanks for trying YouTube! Billing date: 2026-12-16. Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
-        ("Try Spotify Premium. Billing date: 2026-12-16. Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
+        ("Item: Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
+        ("Thanks for trying YouTube! Billing date: 2026-12-16. Item: Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
+        ("Try Spotify Premium. Billing date: 2026-12-16. Item: Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
         # 4. Trailing punctuation stripped after plan removal
-        ("Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
-        ("Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
+        ("Item: Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
+        ("Item: Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
     ]
     for body, expected_name, msg_id in unknown_cases:
         records = parse_email_by_sender(
@@ -3404,19 +3713,19 @@ def test_pr10a_round3_billing_date_candidate_long_names_english_dates_and_inline
     assert len(gp_billing_after) == 1
     assert gp_billing_after[0].item_name == "Google One"
 
-    # 2. Normal 4+ word names and names containing payment/purchase/receipt/etc. are preserved
+    # 2. Normal 4+ word names and names containing payment/purchase/receipt/etc. are preserved when labeled
     preserved_names = [
-        ("Total War: Warhammer III NT$1,290. Billing date: 2026-12-16.", "Total War: Warhammer III", "msg-r3-n1"),
-        ("The New York Times NT$150. Billing date: 2026-12-16.", "The New York Times", "msg-r3-n2"),
-        ("Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r3-n3"),
-        ("Invoice Maker NT$120. Billing date: 2026-12-16.", "Invoice Maker", "msg-r3-n4"),
-        ("Receipt Scanner NT$90. Billing date: 2026-12-16.", "Receipt Scanner", "msg-r3-n5"),
-        ("Purchase Tracker NT$90. Billing date: 2026-12-16.", "Purchase Tracker", "msg-r3-n6"),
-        ("Renewal Reminder NT$60. Billing date: 2026-12-16.", "Renewal Reminder", "msg-r3-n7"),
-        ("Subscribing Club NT$150. Billing date: 2026-12-16.", "Subscribing Club", "msg-r3-n8"),
-        ("付款管家 NT$90，扣款日：2026-12-16", "付款管家", "msg-r3-n9"),
-        ("感謝祭 NT$300，扣款日：2026-12-16", "感謝祭", "msg-r3-n10"),
-        ("您的健身 NT$499，扣款日：2026-12-16", "您的健身", "msg-r3-n11"),
+        ("Item: Total War: Warhammer III NT$1,290. Billing date: 2026-12-16.", "Total War: Warhammer III", "msg-r3-n1"),
+        ("Item: The New York Times NT$150. Billing date: 2026-12-16.", "The New York Times", "msg-r3-n2"),
+        ("Item: Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r3-n3"),
+        ("Item: Invoice Maker NT$120. Billing date: 2026-12-16.", "Invoice Maker", "msg-r3-n4"),
+        ("Item: Receipt Scanner NT$90. Billing date: 2026-12-16.", "Receipt Scanner", "msg-r3-n5"),
+        ("Item: Purchase Tracker NT$90. Billing date: 2026-12-16.", "Purchase Tracker", "msg-r3-n6"),
+        ("Item: Renewal Reminder NT$60. Billing date: 2026-12-16.", "Renewal Reminder", "msg-r3-n7"),
+        ("Item: Subscribing Club NT$150. Billing date: 2026-12-16.", "Subscribing Club", "msg-r3-n8"),
+        ("品項：付款管家 NT$90，扣款日：2026-12-16", "付款管家", "msg-r3-n9"),
+        ("品項：感謝祭 NT$300，扣款日：2026-12-16", "感謝祭", "msg-r3-n10"),
+        ("品項：您的健身 NT$499，扣款日：2026-12-16", "您的健身", "msg-r3-n11"),
     ]
     for body, expected_name, msg_id in preserved_names:
         recs = parse_email_by_sender(
@@ -3480,3 +3789,54 @@ def test_pr10a_round3_billing_date_candidate_long_names_english_dates_and_inline
     assert len(apple_inline) == 1
     assert apple_inline[0].item_name == "Apple Music"
     assert apple_inline[0].amount == Decimal("165.00")
+
+
+def test_pr10a_round4_option_a_unlabeled_fallback_and_month_dots() -> None:
+    # Unlabeled free-text only matches known services; unknown falls back to provider
+    unlabeled_cases = [
+        ("Your Google Play Order Receipt", "Order GPA.7777. Disney+ NT$270. Billing date: 2026-12-16.", "Google Play", "msg-r4-u1"),
+        ("Your YouTube Premium receipt from Google Play", "Thanks for your order! NT$199. Billing date: 2026-12-16.", "YouTube", "msg-r4-u2"),
+        ("Your Google Play Order Receipt", "Payment confirmation NT$199. Spotify. Billing date: 2026-12-16.", "Spotify", "msg-r4-u3"),
+        ("Google Play 訂單收據", "付款成功 NT$199 + YouTube Premium。扣款日：2026-12-16", "YouTube", "msg-r4-u4"),
+    ]
+    for subject, body, expected_name, msg_id in unlabeled_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject=subject,
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # Labeled unknown services preserve original names
+    labeled_cases = [
+        ("Item: Disney+ Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-r4-l1"),
+        ("Item: Payment Manager NT$90. Billing date: 2026-12-16.", "Payment Manager", "msg-r4-l2"),
+        ("<table><tr><td>Total War: Warhammer III</td><td>NT$1,290</td></tr></table><p>Billing date: 2026-12-16</p>", "Total War: Warhammer III", "msg-r4-l3"),
+    ]
+    for body, expected_name, msg_id in labeled_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # Dec. and Sept date formats must not be parsed as amounts
+    for date_str, msg_id in [
+        ("Spotify Dec. 20, 2026 TWD 165", "msg-r4-d1"),
+        ("Spotify Sept 20, 2026 TWD 165", "msg-r4-d2"),
+    ]:
+        recs = parse_email_by_sender(
+            sender="Spotify <no-reply@spotify.com>",
+            subject="Your Spotify receipt",
+            body=date_str,
+            gmail_message_id=msg_id,
+            received_date=date(2026, 12, 20),
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].amount == Decimal("165.00")
+        assert recs[0].currency == "TWD"
