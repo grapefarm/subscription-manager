@@ -124,7 +124,7 @@ def test_gmail_scan_five_providers_dedup_refresh_invalid_grant_demo_exclusion_an
                     provider varchar(32) NOT NULL,
                     item_name varchar(120) NOT NULL,
                     amount numeric(18,2) NOT NULL,
-                    currency varchar(8) NOT NULL,
+                    currency varchar(8) NOT NULL CHECK (char_length(currency) = 3),
                     billing_date date NOT NULL,
                     next_billing_date date NULL,
                     gmail_message_id varchar(128) NOT NULL,
