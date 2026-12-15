@@ -13,6 +13,8 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<ParsedReceipt> ParsedReceipts => Set<ParsedReceipt>();
     public DbSet<ReminderLog> ReminderLogs => Set<ReminderLog>();
+    public DbSet<GmailToken> GmailTokens => Set<GmailToken>();
+    public DbSet<OAuthState> OAuthStates => Set<OAuthState>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -88,6 +90,47 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
             entity.HasKey(l => l.Id);
             entity.HasIndex(l => new { l.SubscriptionId, l.BillingDate }).IsUnique();
             entity.HasIndex(l => l.UserId);
+        });
+
+        builder.Entity<GmailToken>(entity =>
+        {
+            entity.ToTable("gmail_tokens", t =>
+            {
+                t.HasCheckConstraint("CK_gmail_tokens_status", "status IN ('active','revoked')");
+            });
+            entity.HasKey(t => t.Id);
+            entity.Property(t => t.Id).HasColumnName("id");
+            entity.Property(t => t.UserId).HasColumnName("user_id");
+            entity.Property(t => t.EncryptedRefreshToken).HasColumnName("encrypted_refresh_token").HasMaxLength(2048).IsRequired();
+            entity.Property(t => t.AccessTokenExpiresAt).HasColumnName("access_token_expires_at");
+            entity.Property(t => t.UpdatedAt).HasColumnName("updated_at");
+            entity.Property(t => t.Status).HasColumnName("status").HasMaxLength(20).IsRequired();
+            entity.Property(t => t.LastScannedAt).HasColumnName("last_scanned_at");
+            entity.Property(t => t.LastErrorCode).HasColumnName("last_error_code").HasMaxLength(64);
+            entity.HasIndex(t => t.UserId).IsUnique();
+            entity.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(t => t.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<OAuthState>(entity =>
+        {
+            entity.ToTable("oauth_states");
+            entity.HasKey(s => s.Id);
+            entity.Property(s => s.Id).HasColumnName("id");
+            entity.Property(s => s.State).HasColumnName("state").HasMaxLength(128).IsRequired();
+            entity.Property(s => s.UserId).HasColumnName("user_id");
+            entity.Property(s => s.RedirectUri).HasColumnName("redirect_uri").HasMaxLength(512).IsRequired();
+            entity.Property(s => s.ExpiresAt).HasColumnName("expires_at");
+            entity.Property(s => s.UsedAt).HasColumnName("used_at");
+            entity.Property(s => s.CreatedAt).HasColumnName("created_at");
+            entity.HasIndex(s => s.State).IsUnique();
+            entity.HasIndex(s => s.UserId);
+            entity.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(s => s.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 
