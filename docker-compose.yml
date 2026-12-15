@@ -36,6 +36,9 @@ services:
       dockerfile: Dockerfile
     environment:
       DATABASE_URL: postgresql://subman:subman_dev_password@postgres:5432/subscription_manager
+      GMAIL_TOKEN_ENCRYPTION_KEY: ${GMAIL_TOKEN_ENCRYPTION_KEY:-}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy
