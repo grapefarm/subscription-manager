@@ -291,22 +291,13 @@ _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("EUR", re.compile(r"(?:€|EUR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
 )
 _TRAILING_CURRENCY_RE = re.compile(
-    r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(TWD|USD|JPY|EUR)\b",
+    r"(?<![\d/\-])([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(TWD|USD|JPY|EUR)\b(?!\s*[-/]\d|\s*年)",
     re.IGNORECASE,
 )
 
 
 def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
-    trailing = _TRAILING_CURRENCY_RE.search(text)
-    if trailing:
-        raw_number = trailing.group(1).replace(",", "")
-        currency = trailing.group(2).upper()
-        try:
-            value = Decimal(raw_number).quantize(Decimal("0.01"))
-            if MIN_AMOUNT <= value <= MAX_AMOUNT:
-                return value, currency
-        except InvalidOperation:
-            pass
+    candidates: list[tuple[int, Decimal, str]] = []
 
     for currency, pattern in _CURRENCY_PATTERNS:
         match = pattern.search(text)
@@ -317,9 +308,24 @@ def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
             except InvalidOperation:
                 continue
             if MIN_AMOUNT <= value <= MAX_AMOUNT:
-                return value, currency
-            return None
-    return None
+                candidates.append((match.start(), value, currency))
+
+    trailing = _TRAILING_CURRENCY_RE.search(text)
+    if trailing:
+        raw_number = trailing.group(1).replace(",", "")
+        currency = trailing.group(2).upper()
+        try:
+            value = Decimal(raw_number).quantize(Decimal("0.01"))
+            if MIN_AMOUNT <= value <= MAX_AMOUNT:
+                candidates.append((trailing.start(), value, currency))
+        except InvalidOperation:
+            pass
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    _, best_value, best_currency = candidates[0]
+    return best_value, best_currency
 
 
 def extract_amount_and_currency(text: str) -> tuple[Decimal, str] | None:

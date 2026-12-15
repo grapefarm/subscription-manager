@@ -1207,6 +1207,101 @@ def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amoun
     assert amt_only_item == []
 
 
+def test_pr10a_round2_boilerplate_unknown_date_trailing_currency_and_empty_item_label() -> None:
+    # 1. Boilerplate phrases must not hijack known services
+    boilerplate_cases = [
+        (
+            "Your Google Play Order Receipt",
+            "Order GPA.1. Thank you for your purchase. Total: NT$199. YouTube Premium monthly. Billing date: 2026-12-16.",
+            "YouTube",
+            "msg-bp-1",
+        ),
+        (
+            "Your YouTube Premium receipt from Google Play",
+            "Thank you for your purchase NT$199. Billing date: 2026-12-16.",
+            "YouTube",
+            "msg-bp-2",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Your subscription has renewed. Total: NT$390. Netflix Standard. Billing date: 2026-12-16.",
+            "Netflix",
+            "msg-bp-3",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Your subscription renewed for NT$149. Spotify. Billing date: 2026-12-16.",
+            "Spotify",
+            "msg-bp-4",
+        ),
+        (
+            "您的 Google Play 訂單收據",
+            "您的訂閱已續訂 NT$199 + YouTube Premium。扣款日：2026-12-16",
+            "YouTube",
+            "msg-bp-5",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Payment received NT$199. Google One. Billing date: 2026-12-16.",
+            "Google One",
+            "msg-bp-6",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Subscription renewal NT$65. Google One 100 GB. Billing date: 2026-12-16.",
+            "Google One",
+            "msg-bp-7",
+        ),
+    ]
+    for subject, body, expected_name, msg_id in boilerplate_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject=subject,
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1, f"Failed for {msg_id}"
+        assert records[0].item_name == expected_name
+
+    # 2. Earliest prefix/trailing currency match without eating dates
+    currency_cases = [
+        ("Spotify", "Billing date 2026-12-20 TWD 165", Decimal("165.00"), "TWD", "msg-cur-1"),
+        ("Spotify", "Billing date 2026/12/20 USD 13.99", Decimal("13.99"), "USD", "msg-cur-2"),
+        ("Spotify", "20/12 TWD 165. Billing date: 2026-12-20", Decimal("165.00"), "TWD", "msg-cur-3"),
+        ("Spotify", "Spotify Premium NT$149 (tax 7 TWD). Billing date: 2026-12-20", Decimal("149.00"), "TWD", "msg-cur-4"),
+        ("Spotify", "NT$149 including 7 TWD tax. Billing date: 2026-12-20", Decimal("149.00"), "TWD", "msg-cur-5"),
+        ("Spotify", "USD 13.99 (tax 1 TWD). Billing date: 2026-12-20", Decimal("13.99"), "USD", "msg-cur-6"),
+    ]
+    for _svc, body, expected_amt, expected_cur, msg_id in currency_cases:
+        recs = parse_email_by_sender(
+            sender="Spotify <no-reply@spotify.com>",
+            subject="Your Spotify receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].amount == expected_amt
+        assert recs[0].currency == expected_cur
+
+    # 3. Amount-only labeled items must be skipped
+    for sender, subject, body, msg_id in [
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. Item: NT$199", "msg-amt-gp-1"),
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. Item: TWD 199", "msg-amt-gp-2"),
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. 品項：199 TWD", "msg-amt-gp-3"),
+        ("Apple <no_reply@email.apple.com>", "Your receipt from Apple", "Billing date: 2026-12-16. Item: NT$199. Total: NT$199", "msg-amt-ap-1"),
+    ]:
+        assert parse_email_by_sender(sender=sender, subject=subject, body=body, gmail_message_id=msg_id) == []
+
+    mixed_amt_and_real = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.1. Billing date: 2026-12-16.\nItem: NT$199\nItem: Spotify NT$149",
+        gmail_message_id="msg-amt-plus-real",
+    )
+    assert len(mixed_amt_and_real) == 1
+    assert mixed_amt_and_real[0].item_name == "Spotify"
+
+
 def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> None:
     parens_only = parse_email_by_sender(
         sender="Google Play <googleplay-noreply@google.com>",
@@ -1439,6 +1534,101 @@ def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amoun
         gmail_message_id="msg-apple-amt-only-item",
     )
     assert amt_only_item == []
+
+
+def test_pr10a_round2_boilerplate_unknown_date_trailing_currency_and_empty_item_label() -> None:
+    # 1. Boilerplate phrases must not hijack known services
+    boilerplate_cases = [
+        (
+            "Your Google Play Order Receipt",
+            "Order GPA.1. Thank you for your purchase. Total: NT$199. YouTube Premium monthly. Billing date: 2026-12-16.",
+            "YouTube",
+            "msg-bp-1",
+        ),
+        (
+            "Your YouTube Premium receipt from Google Play",
+            "Thank you for your purchase NT$199. Billing date: 2026-12-16.",
+            "YouTube",
+            "msg-bp-2",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Your subscription has renewed. Total: NT$390. Netflix Standard. Billing date: 2026-12-16.",
+            "Netflix",
+            "msg-bp-3",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Your subscription renewed for NT$149. Spotify. Billing date: 2026-12-16.",
+            "Spotify",
+            "msg-bp-4",
+        ),
+        (
+            "您的 Google Play 訂單收據",
+            "您的訂閱已續訂 NT$199 + YouTube Premium。扣款日：2026-12-16",
+            "YouTube",
+            "msg-bp-5",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Payment received NT$199. Google One. Billing date: 2026-12-16.",
+            "Google One",
+            "msg-bp-6",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Subscription renewal NT$65. Google One 100 GB. Billing date: 2026-12-16.",
+            "Google One",
+            "msg-bp-7",
+        ),
+    ]
+    for subject, body, expected_name, msg_id in boilerplate_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject=subject,
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1, f"Failed for {msg_id}"
+        assert records[0].item_name == expected_name
+
+    # 2. Earliest prefix/trailing currency match without eating dates
+    currency_cases = [
+        ("Spotify", "Billing date 2026-12-20 TWD 165", Decimal("165.00"), "TWD", "msg-cur-1"),
+        ("Spotify", "Billing date 2026/12/20 USD 13.99", Decimal("13.99"), "USD", "msg-cur-2"),
+        ("Spotify", "20/12 TWD 165. Billing date: 2026-12-20", Decimal("165.00"), "TWD", "msg-cur-3"),
+        ("Spotify", "Spotify Premium NT$149 (tax 7 TWD). Billing date: 2026-12-20", Decimal("149.00"), "TWD", "msg-cur-4"),
+        ("Spotify", "NT$149 including 7 TWD tax. Billing date: 2026-12-20", Decimal("149.00"), "TWD", "msg-cur-5"),
+        ("Spotify", "USD 13.99 (tax 1 TWD). Billing date: 2026-12-20", Decimal("13.99"), "USD", "msg-cur-6"),
+    ]
+    for _svc, body, expected_amt, expected_cur, msg_id in currency_cases:
+        recs = parse_email_by_sender(
+            sender="Spotify <no-reply@spotify.com>",
+            subject="Your Spotify receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].amount == expected_amt
+        assert recs[0].currency == expected_cur
+
+    # 3. Amount-only labeled items must be skipped
+    for sender, subject, body, msg_id in [
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. Item: NT$199", "msg-amt-gp-1"),
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. Item: TWD 199", "msg-amt-gp-2"),
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. 品項：199 TWD", "msg-amt-gp-3"),
+        ("Apple <no_reply@email.apple.com>", "Your receipt from Apple", "Billing date: 2026-12-16. Item: NT$199. Total: NT$199", "msg-amt-ap-1"),
+    ]:
+        assert parse_email_by_sender(sender=sender, subject=subject, body=body, gmail_message_id=msg_id) == []
+
+    mixed_amt_and_real = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.1. Billing date: 2026-12-16.\nItem: NT$199\nItem: Spotify NT$149",
+        gmail_message_id="msg-amt-plus-real",
+    )
+    assert len(mixed_amt_and_real) == 1
+    assert mixed_amt_and_real[0].item_name == "Spotify"
 
 
 def test_google_play_unlabeled_skips_amount_labels_and_splits_colon_dash_question_ads() -> None:
@@ -1650,6 +1840,101 @@ def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amoun
     assert amt_only_item == []
 
 
+def test_pr10a_round2_boilerplate_unknown_date_trailing_currency_and_empty_item_label() -> None:
+    # 1. Boilerplate phrases must not hijack known services
+    boilerplate_cases = [
+        (
+            "Your Google Play Order Receipt",
+            "Order GPA.1. Thank you for your purchase. Total: NT$199. YouTube Premium monthly. Billing date: 2026-12-16.",
+            "YouTube",
+            "msg-bp-1",
+        ),
+        (
+            "Your YouTube Premium receipt from Google Play",
+            "Thank you for your purchase NT$199. Billing date: 2026-12-16.",
+            "YouTube",
+            "msg-bp-2",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Your subscription has renewed. Total: NT$390. Netflix Standard. Billing date: 2026-12-16.",
+            "Netflix",
+            "msg-bp-3",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Your subscription renewed for NT$149. Spotify. Billing date: 2026-12-16.",
+            "Spotify",
+            "msg-bp-4",
+        ),
+        (
+            "您的 Google Play 訂單收據",
+            "您的訂閱已續訂 NT$199 + YouTube Premium。扣款日：2026-12-16",
+            "YouTube",
+            "msg-bp-5",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Payment received NT$199. Google One. Billing date: 2026-12-16.",
+            "Google One",
+            "msg-bp-6",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Subscription renewal NT$65. Google One 100 GB. Billing date: 2026-12-16.",
+            "Google One",
+            "msg-bp-7",
+        ),
+    ]
+    for subject, body, expected_name, msg_id in boilerplate_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject=subject,
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1, f"Failed for {msg_id}"
+        assert records[0].item_name == expected_name
+
+    # 2. Earliest prefix/trailing currency match without eating dates
+    currency_cases = [
+        ("Spotify", "Billing date 2026-12-20 TWD 165", Decimal("165.00"), "TWD", "msg-cur-1"),
+        ("Spotify", "Billing date 2026/12/20 USD 13.99", Decimal("13.99"), "USD", "msg-cur-2"),
+        ("Spotify", "20/12 TWD 165. Billing date: 2026-12-20", Decimal("165.00"), "TWD", "msg-cur-3"),
+        ("Spotify", "Spotify Premium NT$149 (tax 7 TWD). Billing date: 2026-12-20", Decimal("149.00"), "TWD", "msg-cur-4"),
+        ("Spotify", "NT$149 including 7 TWD tax. Billing date: 2026-12-20", Decimal("149.00"), "TWD", "msg-cur-5"),
+        ("Spotify", "USD 13.99 (tax 1 TWD). Billing date: 2026-12-20", Decimal("13.99"), "USD", "msg-cur-6"),
+    ]
+    for _svc, body, expected_amt, expected_cur, msg_id in currency_cases:
+        recs = parse_email_by_sender(
+            sender="Spotify <no-reply@spotify.com>",
+            subject="Your Spotify receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].amount == expected_amt
+        assert recs[0].currency == expected_cur
+
+    # 3. Amount-only labeled items must be skipped
+    for sender, subject, body, msg_id in [
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. Item: NT$199", "msg-amt-gp-1"),
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. Item: TWD 199", "msg-amt-gp-2"),
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. 品項：199 TWD", "msg-amt-gp-3"),
+        ("Apple <no_reply@email.apple.com>", "Your receipt from Apple", "Billing date: 2026-12-16. Item: NT$199. Total: NT$199", "msg-amt-ap-1"),
+    ]:
+        assert parse_email_by_sender(sender=sender, subject=subject, body=body, gmail_message_id=msg_id) == []
+
+    mixed_amt_and_real = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.1. Billing date: 2026-12-16.\nItem: NT$199\nItem: Spotify NT$149",
+        gmail_message_id="msg-amt-plus-real",
+    )
+    assert len(mixed_amt_and_real) == 1
+    assert mixed_amt_and_real[0].item_name == "Spotify"
+
+
 def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> None:
     parens_only = parse_email_by_sender(
         sender="Google Play <googleplay-noreply@google.com>",
@@ -1882,6 +2167,101 @@ def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amoun
         gmail_message_id="msg-apple-amt-only-item",
     )
     assert amt_only_item == []
+
+
+def test_pr10a_round2_boilerplate_unknown_date_trailing_currency_and_empty_item_label() -> None:
+    # 1. Boilerplate phrases must not hijack known services
+    boilerplate_cases = [
+        (
+            "Your Google Play Order Receipt",
+            "Order GPA.1. Thank you for your purchase. Total: NT$199. YouTube Premium monthly. Billing date: 2026-12-16.",
+            "YouTube",
+            "msg-bp-1",
+        ),
+        (
+            "Your YouTube Premium receipt from Google Play",
+            "Thank you for your purchase NT$199. Billing date: 2026-12-16.",
+            "YouTube",
+            "msg-bp-2",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Your subscription has renewed. Total: NT$390. Netflix Standard. Billing date: 2026-12-16.",
+            "Netflix",
+            "msg-bp-3",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Your subscription renewed for NT$149. Spotify. Billing date: 2026-12-16.",
+            "Spotify",
+            "msg-bp-4",
+        ),
+        (
+            "您的 Google Play 訂單收據",
+            "您的訂閱已續訂 NT$199 + YouTube Premium。扣款日：2026-12-16",
+            "YouTube",
+            "msg-bp-5",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Payment received NT$199. Google One. Billing date: 2026-12-16.",
+            "Google One",
+            "msg-bp-6",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Subscription renewal NT$65. Google One 100 GB. Billing date: 2026-12-16.",
+            "Google One",
+            "msg-bp-7",
+        ),
+    ]
+    for subject, body, expected_name, msg_id in boilerplate_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject=subject,
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1, f"Failed for {msg_id}"
+        assert records[0].item_name == expected_name
+
+    # 2. Earliest prefix/trailing currency match without eating dates
+    currency_cases = [
+        ("Spotify", "Billing date 2026-12-20 TWD 165", Decimal("165.00"), "TWD", "msg-cur-1"),
+        ("Spotify", "Billing date 2026/12/20 USD 13.99", Decimal("13.99"), "USD", "msg-cur-2"),
+        ("Spotify", "20/12 TWD 165. Billing date: 2026-12-20", Decimal("165.00"), "TWD", "msg-cur-3"),
+        ("Spotify", "Spotify Premium NT$149 (tax 7 TWD). Billing date: 2026-12-20", Decimal("149.00"), "TWD", "msg-cur-4"),
+        ("Spotify", "NT$149 including 7 TWD tax. Billing date: 2026-12-20", Decimal("149.00"), "TWD", "msg-cur-5"),
+        ("Spotify", "USD 13.99 (tax 1 TWD). Billing date: 2026-12-20", Decimal("13.99"), "USD", "msg-cur-6"),
+    ]
+    for _svc, body, expected_amt, expected_cur, msg_id in currency_cases:
+        recs = parse_email_by_sender(
+            sender="Spotify <no-reply@spotify.com>",
+            subject="Your Spotify receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].amount == expected_amt
+        assert recs[0].currency == expected_cur
+
+    # 3. Amount-only labeled items must be skipped
+    for sender, subject, body, msg_id in [
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. Item: NT$199", "msg-amt-gp-1"),
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. Item: TWD 199", "msg-amt-gp-2"),
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. 品項：199 TWD", "msg-amt-gp-3"),
+        ("Apple <no_reply@email.apple.com>", "Your receipt from Apple", "Billing date: 2026-12-16. Item: NT$199. Total: NT$199", "msg-amt-ap-1"),
+    ]:
+        assert parse_email_by_sender(sender=sender, subject=subject, body=body, gmail_message_id=msg_id) == []
+
+    mixed_amt_and_real = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.1. Billing date: 2026-12-16.\nItem: NT$199\nItem: Spotify NT$149",
+        gmail_message_id="msg-amt-plus-real",
+    )
+    assert len(mixed_amt_and_real) == 1
+    assert mixed_amt_and_real[0].item_name == "Spotify"
 
     non_period_ad_cases = [
         ("Try YouTube TV: YouTube Premium NT$199. Billing date: 2026-12-16.", "msg-gp-ad-colon"),
@@ -2144,6 +2524,101 @@ def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amoun
     assert amt_only_item == []
 
 
+def test_pr10a_round2_boilerplate_unknown_date_trailing_currency_and_empty_item_label() -> None:
+    # 1. Boilerplate phrases must not hijack known services
+    boilerplate_cases = [
+        (
+            "Your Google Play Order Receipt",
+            "Order GPA.1. Thank you for your purchase. Total: NT$199. YouTube Premium monthly. Billing date: 2026-12-16.",
+            "YouTube",
+            "msg-bp-1",
+        ),
+        (
+            "Your YouTube Premium receipt from Google Play",
+            "Thank you for your purchase NT$199. Billing date: 2026-12-16.",
+            "YouTube",
+            "msg-bp-2",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Your subscription has renewed. Total: NT$390. Netflix Standard. Billing date: 2026-12-16.",
+            "Netflix",
+            "msg-bp-3",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Your subscription renewed for NT$149. Spotify. Billing date: 2026-12-16.",
+            "Spotify",
+            "msg-bp-4",
+        ),
+        (
+            "您的 Google Play 訂單收據",
+            "您的訂閱已續訂 NT$199 + YouTube Premium。扣款日：2026-12-16",
+            "YouTube",
+            "msg-bp-5",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Payment received NT$199. Google One. Billing date: 2026-12-16.",
+            "Google One",
+            "msg-bp-6",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Subscription renewal NT$65. Google One 100 GB. Billing date: 2026-12-16.",
+            "Google One",
+            "msg-bp-7",
+        ),
+    ]
+    for subject, body, expected_name, msg_id in boilerplate_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject=subject,
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1, f"Failed for {msg_id}"
+        assert records[0].item_name == expected_name
+
+    # 2. Earliest prefix/trailing currency match without eating dates
+    currency_cases = [
+        ("Spotify", "Billing date 2026-12-20 TWD 165", Decimal("165.00"), "TWD", "msg-cur-1"),
+        ("Spotify", "Billing date 2026/12/20 USD 13.99", Decimal("13.99"), "USD", "msg-cur-2"),
+        ("Spotify", "20/12 TWD 165. Billing date: 2026-12-20", Decimal("165.00"), "TWD", "msg-cur-3"),
+        ("Spotify", "Spotify Premium NT$149 (tax 7 TWD). Billing date: 2026-12-20", Decimal("149.00"), "TWD", "msg-cur-4"),
+        ("Spotify", "NT$149 including 7 TWD tax. Billing date: 2026-12-20", Decimal("149.00"), "TWD", "msg-cur-5"),
+        ("Spotify", "USD 13.99 (tax 1 TWD). Billing date: 2026-12-20", Decimal("13.99"), "USD", "msg-cur-6"),
+    ]
+    for _svc, body, expected_amt, expected_cur, msg_id in currency_cases:
+        recs = parse_email_by_sender(
+            sender="Spotify <no-reply@spotify.com>",
+            subject="Your Spotify receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].amount == expected_amt
+        assert recs[0].currency == expected_cur
+
+    # 3. Amount-only labeled items must be skipped
+    for sender, subject, body, msg_id in [
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. Item: NT$199", "msg-amt-gp-1"),
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. Item: TWD 199", "msg-amt-gp-2"),
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. 品項：199 TWD", "msg-amt-gp-3"),
+        ("Apple <no_reply@email.apple.com>", "Your receipt from Apple", "Billing date: 2026-12-16. Item: NT$199. Total: NT$199", "msg-amt-ap-1"),
+    ]:
+        assert parse_email_by_sender(sender=sender, subject=subject, body=body, gmail_message_id=msg_id) == []
+
+    mixed_amt_and_real = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.1. Billing date: 2026-12-16.\nItem: NT$199\nItem: Spotify NT$149",
+        gmail_message_id="msg-amt-plus-real",
+    )
+    assert len(mixed_amt_and_real) == 1
+    assert mixed_amt_and_real[0].item_name == "Spotify"
+
+
 def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> None:
     parens_only = parse_email_by_sender(
         sender="Google Play <googleplay-noreply@google.com>",
@@ -2376,3 +2851,98 @@ def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amoun
         gmail_message_id="msg-apple-amt-only-item",
     )
     assert amt_only_item == []
+
+
+def test_pr10a_round2_boilerplate_unknown_date_trailing_currency_and_empty_item_label() -> None:
+    # 1. Boilerplate phrases must not hijack known services
+    boilerplate_cases = [
+        (
+            "Your Google Play Order Receipt",
+            "Order GPA.1. Thank you for your purchase. Total: NT$199. YouTube Premium monthly. Billing date: 2026-12-16.",
+            "YouTube",
+            "msg-bp-1",
+        ),
+        (
+            "Your YouTube Premium receipt from Google Play",
+            "Thank you for your purchase NT$199. Billing date: 2026-12-16.",
+            "YouTube",
+            "msg-bp-2",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Your subscription has renewed. Total: NT$390. Netflix Standard. Billing date: 2026-12-16.",
+            "Netflix",
+            "msg-bp-3",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Your subscription renewed for NT$149. Spotify. Billing date: 2026-12-16.",
+            "Spotify",
+            "msg-bp-4",
+        ),
+        (
+            "您的 Google Play 訂單收據",
+            "您的訂閱已續訂 NT$199 + YouTube Premium。扣款日：2026-12-16",
+            "YouTube",
+            "msg-bp-5",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Payment received NT$199. Google One. Billing date: 2026-12-16.",
+            "Google One",
+            "msg-bp-6",
+        ),
+        (
+            "Your Google Play Order Receipt",
+            "Subscription renewal NT$65. Google One 100 GB. Billing date: 2026-12-16.",
+            "Google One",
+            "msg-bp-7",
+        ),
+    ]
+    for subject, body, expected_name, msg_id in boilerplate_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject=subject,
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1, f"Failed for {msg_id}"
+        assert records[0].item_name == expected_name
+
+    # 2. Earliest prefix/trailing currency match without eating dates
+    currency_cases = [
+        ("Spotify", "Billing date 2026-12-20 TWD 165", Decimal("165.00"), "TWD", "msg-cur-1"),
+        ("Spotify", "Billing date 2026/12/20 USD 13.99", Decimal("13.99"), "USD", "msg-cur-2"),
+        ("Spotify", "20/12 TWD 165. Billing date: 2026-12-20", Decimal("165.00"), "TWD", "msg-cur-3"),
+        ("Spotify", "Spotify Premium NT$149 (tax 7 TWD). Billing date: 2026-12-20", Decimal("149.00"), "TWD", "msg-cur-4"),
+        ("Spotify", "NT$149 including 7 TWD tax. Billing date: 2026-12-20", Decimal("149.00"), "TWD", "msg-cur-5"),
+        ("Spotify", "USD 13.99 (tax 1 TWD). Billing date: 2026-12-20", Decimal("13.99"), "USD", "msg-cur-6"),
+    ]
+    for _svc, body, expected_amt, expected_cur, msg_id in currency_cases:
+        recs = parse_email_by_sender(
+            sender="Spotify <no-reply@spotify.com>",
+            subject="Your Spotify receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].amount == expected_amt
+        assert recs[0].currency == expected_cur
+
+    # 3. Amount-only labeled items must be skipped
+    for sender, subject, body, msg_id in [
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. Item: NT$199", "msg-amt-gp-1"),
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. Item: TWD 199", "msg-amt-gp-2"),
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Order GPA.1. Billing date: 2026-12-16. 品項：199 TWD", "msg-amt-gp-3"),
+        ("Apple <no_reply@email.apple.com>", "Your receipt from Apple", "Billing date: 2026-12-16. Item: NT$199. Total: NT$199", "msg-amt-ap-1"),
+    ]:
+        assert parse_email_by_sender(sender=sender, subject=subject, body=body, gmail_message_id=msg_id) == []
+
+    mixed_amt_and_real = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.1. Billing date: 2026-12-16.\nItem: NT$199\nItem: Spotify NT$149",
+        gmail_message_id="msg-amt-plus-real",
+    )
+    assert len(mixed_amt_and_real) == 1
+    assert mixed_amt_and_real[0].item_name == "Spotify"

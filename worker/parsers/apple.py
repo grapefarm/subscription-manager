@@ -145,6 +145,9 @@ def parse_apple_email(
     msg_id = gmail_message_id.strip()
 
     segmented_for_items = _segment_apple_body(body) if body else clean_body
+    has_item_label = bool(
+        re.search(r"(?:item|品項|項目|訂閱項目|subscription)\s*[:：]", segmented_for_items, re.IGNORECASE)
+    )
     item_tuples: list[tuple[str, str, str]] = []
     for match in _APPLE_ITEM_LINE_RE.finditer(segmented_for_items):
         raw_item = match.group(1).strip()
@@ -152,7 +155,7 @@ def parse_apple_email(
             not raw_item
             or _GARBAGE_APPLE_ITEM_RE.match(raw_item)
             or SKIP_RECEIPT_ROW_RE.search(raw_item)
-            or re.fullmatch(_CURRENCY_TOKEN, raw_item, re.IGNORECASE)
+            or re.match(rf"^(?:{_CURRENCY_TOKEN})", raw_item, re.IGNORECASE)
         ):
             continue
         full_line_match = re.search(
@@ -166,13 +169,27 @@ def parse_apple_email(
     if not item_tuples:
         item_tuples = _extract_table_item_candidates(body)
 
-    if not item_tuples and re.search(
-        r"(?:item|品項|項目|訂閱項目|subscription)\s*[:：]\s*(?:(?:item|品項|項目|訂閱項目|subscription)\s*[:：]|"
-        rf"{_CURRENCY_TOKEN})",
-        clean_body,
-        re.IGNORECASE,
-    ):
-        return []
+    if has_item_label and not item_tuples:
+        def _is_valid_labeled_text(val: str) -> bool:
+            stripped = re.sub(
+                r"^(?:(?:item|品項|項目|訂閱項目|subscription)\s*[:：]\s*)+",
+                "",
+                val.strip(),
+                flags=re.IGNORECASE,
+            ).strip()
+            return bool(
+                stripped
+                and not _GARBAGE_APPLE_ITEM_RE.match(stripped)
+                and not SKIP_RECEIPT_ROW_RE.search(stripped)
+                and not re.match(rf"^(?:{_CURRENCY_TOKEN})", stripped, re.IGNORECASE)
+            )
+
+        has_valid_labeled_name = any(
+            _is_valid_labeled_text(m.group(1))
+            for m in _APPLE_LABELED_ITEM_ONLY_RE.finditer(segmented_for_items)
+        )
+        if not has_valid_labeled_name:
+            return []
 
     if item_tuples:
         records: list[ParsedReceiptRecord] = []

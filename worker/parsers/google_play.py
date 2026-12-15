@@ -87,8 +87,9 @@ _PROMO_CLAUSE_RE = re.compile(
     re.IGNORECASE,
 )
 _BOILERPLATE_UNKNOWN_RE = re.compile(
-    r"^(?:your\s+google\s+play\s+order(?:\s+receipt)?|google\s+play(?:\s+order|\s+receipt)?|"
-    r"order(?:\s+receipt)?|receipt|invoice|thank\s+you|感謝購買|收據|訂單|領収書)$",
+    r"(?:thank(?:s)?\s+you|your\s+subscription|has\s+renewed|\brenew(?:al|ed)?\b|\bpayment(?:\s+received)?\b|"
+    r"\bpurchase\b|\bsubscribing\b|your\s+google\s+play|google\s+play(?:\s+order|\s+receipt)?|"
+    r"\border(?:\s+receipt)?\b|\breceipt\b|\binvoice\b|感謝|您的|已續訂|續訂|付款|收據|訂單|領収書)",
     re.IGNORECASE,
 )
 _PURE_MODIFIER_RE = re.compile(
@@ -209,17 +210,18 @@ def _clean_unknown_candidate(raw_candidate: str | None) -> str | None:
     if (
         not cleaned
         or _GARBAGE_ITEM_RE.match(cleaned)
-        or _BOILERPLATE_UNKNOWN_RE.match(cleaned)
+        or _BOILERPLATE_UNKNOWN_RE.search(cleaned)
         or _PURE_MODIFIER_RE.match(cleaned)
-        or re.fullmatch(_CURRENCY_TOKEN, cleaned, re.IGNORECASE)
+        or re.match(rf"^(?:{_CURRENCY_TOKEN})", cleaned, re.IGNORECASE)
     ):
         return None
     normalized = _normalize_item_name(cleaned)
     if (
-        _BOILERPLATE_UNKNOWN_RE.match(normalized)
+        _BOILERPLATE_UNKNOWN_RE.search(normalized)
         or _PURE_MODIFIER_RE.match(normalized)
         or normalized == "Google Play"
-        or re.fullmatch(_CURRENCY_TOKEN, normalized, re.IGNORECASE)
+        or len(normalized.split()) > 3
+        or re.match(rf"^(?:{_CURRENCY_TOKEN})", normalized, re.IGNORECASE)
     ):
         return None
     return normalized
@@ -335,6 +337,9 @@ def parse_google_play_email(
     msg_id = gmail_message_id.strip()
 
     segmented_for_items = _segment_body_preserving_blocks(body, break_on_span=False) if body else clean_body
+    has_item_label = bool(
+        re.search(r"(?:item|品項|項目|商品|subscription|訂閱)\s*[:：]", segmented_for_items, re.IGNORECASE)
+    )
     item_tuples: list[tuple[str, str, str]] = []
     for match in _LINE_ITEM_RE.finditer(segmented_for_items):
         raw_item = match.group(1).strip()
@@ -342,7 +347,7 @@ def parse_google_play_email(
             not raw_item
             or _GARBAGE_ITEM_RE.match(raw_item)
             or SKIP_RECEIPT_ROW_RE.search(raw_item)
-            or re.fullmatch(_CURRENCY_TOKEN, raw_item, re.IGNORECASE)
+            or re.match(rf"^(?:{_CURRENCY_TOKEN})", raw_item, re.IGNORECASE)
         ):
             continue
         full_line_match = re.search(
@@ -356,9 +361,27 @@ def parse_google_play_email(
     if not item_tuples:
         item_tuples = _extract_table_item_candidates(body)
 
-    # If the body had "Item: Item:" garbage line with nothing else valid, return []
-    if not item_tuples and re.search(r"(?:item|品項|項目|商品|subscription|訂閱)\s*[:：]\s*(?:item|品項|項目|商品|subscription|訂閱)\s*[:：]", clean_body, re.IGNORECASE):
-        return []
+    if has_item_label and not item_tuples:
+        def _is_valid_labeled_text(val: str) -> bool:
+            stripped = re.sub(
+                r"^(?:(?:item|品項|項目|商品|訂閱項目|subscription)\s*[:：]\s*)+",
+                "",
+                val.strip(),
+                flags=re.IGNORECASE,
+            ).strip()
+            return bool(
+                stripped
+                and not _GARBAGE_ITEM_RE.match(stripped)
+                and not SKIP_RECEIPT_ROW_RE.search(stripped)
+                and not re.match(rf"^(?:{_CURRENCY_TOKEN})", stripped, re.IGNORECASE)
+            )
+
+        has_valid_labeled_name = any(
+            _is_valid_labeled_text(m.group(1))
+            for m in _LABELED_ITEM_ONLY_RE.finditer(segmented_for_items)
+        )
+        if not has_valid_labeled_name:
+            return []
 
     if item_tuples:
         records: list[ParsedReceiptRecord] = []
