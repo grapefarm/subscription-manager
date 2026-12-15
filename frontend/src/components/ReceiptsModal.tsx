@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CircleCheck, Inbox, X } from 'lucide-react';
 import type { ConfirmReceiptOptions, ParsedReceipt } from '../api/receipts';
 import { SUBSCRIPTION_CATEGORIES } from '../data/presetServices';
@@ -22,6 +22,16 @@ export function ReceiptsModal({
   const [edits, setEdits] = useState<
     Record<string, { cycle: SubscriptionCycle; category: string }>
   >({});
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   function getSelection(receipt: ParsedReceipt) {
     return (
@@ -99,6 +109,12 @@ export function ReceiptsModal({
                   {isExisting && receipt.matchedExistingAmount === receipt.amount && (
                     <p className="text-body-sm text-ink-secondary bg-surface-subtle px-3 py-2 rounded-md tabular-nums">
                       已偵測到既有使用中訂閱（{formatCurrencyTwd(receipt.amount, receipt.currency)}），確認更新扣款日？
+                    </p>
+                  )}
+
+                  {!isExisting && receipt.matchedDifferentCurrency && (
+                    <p className="text-body-sm text-warning bg-warning-bg px-3 py-2 rounded-md">
+                      已偵測到既有 {receipt.matchedDifferentCurrency} 訂閱，幣別不同不合併，確認後將另開一筆 {receipt.currency} 訂閱。
                     </p>
                   )}
 

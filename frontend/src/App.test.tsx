@@ -118,6 +118,7 @@ let receiptItems: Array<{
   createdAt: string;
   matchedSubscriptionId?: string | null;
   matchedExistingAmount?: number | null;
+  matchedDifferentCurrency?: string | null;
 }> = [];
 
 function buildSummary(): SubscriptionSummary {
@@ -955,5 +956,45 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
     fireEvent.click(screen.getByRole('button', { name: '去確認' }));
     expect(screen.queryByText(/→/)).not.toBeInTheDocument();
     expect(screen.getByText('已偵測到既有使用中訂閱（NT$390），確認更新扣款日？')).toBeInTheDocument();
+  });
+
+  it('closes receipts modal on Escape key and shows currency mismatch notice', async () => {
+    receiptItems = [
+      {
+        id: 'r5',
+        provider: 'youtube',
+        itemName: 'YouTube',
+        amount: 13.99,
+        currency: 'USD',
+        billingDate: '2026-12-15',
+        nextBillingDate: null,
+        gmailMessageId: 'msg-5',
+        rawSnippet: 'YouTube US$13.99',
+        cycle: 'monthly',
+        category: '影音',
+        status: 'pending',
+        createdAt: '2026-12-14T09:00:00Z',
+        matchedSubscriptionId: null,
+        matchedExistingAmount: null,
+        matchedDifferentCurrency: 'TWD',
+      },
+    ];
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('有 1 封待確認收據')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '去確認' }));
+    expect(
+      screen.getByText('已偵測到既有 TWD 訂閱，幣別不同不合併，確認後將另開一筆 USD 訂閱。')
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '待確認收據清單' })).not.toBeInTheDocument();
+    });
   });
 });
