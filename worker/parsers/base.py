@@ -192,25 +192,28 @@ def extract_html_table_rows(raw: str) -> list[str]:
 
 
 SKIP_RECEIPT_ROW_RE = re.compile(
-    r"(?:\b(?:subtotal|tax|vat|gst|sales\s+tax|shipping|amount\s+paid|payment|total|"
-    r"grand\s+total|discount|billing\s+date|next\s+billing\s+date|order)\b"
-    r"|小計|稅金|稅額|營業稅|實付金額|總計|總金額|合計|折扣|扣款日|下次扣款日|訂單|消費稅|消費税|税)",
+    r"^(?:"
+    r"subtotal|tax|vat|gst|sales\s+tax|estimated\s+(?:tax|vat|gst)"
+    r"|shipping(?:\s+&\s+handling)?|amount\s+paid|payment|total|grand\s+total|discount"
+    r"|billing\s+date|next\s+billing\s+date|order(?:\s+(?:id|number))?"
+    r"|小計|稅金|稅額|營業稅|實付金額|總計|總金額|合計|折扣|扣款日|下次扣款日|訂單(?:編號)?|消費稅|消費税|税"
+    r")(?:\s*\([^)]*\))?(?:\s*[:：#].*)?$",
     re.IGNORECASE,
 )
 
 _KNOWN_SERVICE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bicloud\b", re.IGNORECASE), "iCloud+"),
-    (re.compile(r"\bapple\s+music\b", re.IGNORECASE), "Apple Music"),
-    (re.compile(r"\bapple\s+tv\b", re.IGNORECASE), "Apple TV"),
-    (re.compile(r"\bapple\s+one\b", re.IGNORECASE), "Apple One"),
-    (re.compile(r"\bapple\s+arcade\b", re.IGNORECASE), "Apple Arcade"),
-    (re.compile(r"\byoutube\s+tv\b", re.IGNORECASE), "YouTube TV"),
-    (re.compile(r"\byoutube\s+kids\b", re.IGNORECASE), "YouTube Kids"),
-    (re.compile(r"\byoutube\s+music\b", re.IGNORECASE), "YouTube Music"),
-    (re.compile(r"\byoutube\b(?!\s+(?:tv|kids|music))", re.IGNORECASE), "YouTube"),
+    (re.compile(r"\bapple[\s-]+music\b", re.IGNORECASE), "Apple Music"),
+    (re.compile(r"\bapple[\s-]+tv\b", re.IGNORECASE), "Apple TV"),
+    (re.compile(r"\bapple[\s-]+one\b", re.IGNORECASE), "Apple One"),
+    (re.compile(r"\bapple[\s-]+arcade\b", re.IGNORECASE), "Apple Arcade"),
+    (re.compile(r"\byoutube[\s-]+tv\b", re.IGNORECASE), "YouTube TV"),
+    (re.compile(r"\byoutube[\s-]+kids\b", re.IGNORECASE), "YouTube Kids"),
+    (re.compile(r"\byoutube[\s-]+music\b", re.IGNORECASE), "YouTube Music"),
+    (re.compile(r"\byoutube\b(?!\s*[-\s]\s*(?:tv|kids|music))", re.IGNORECASE), "YouTube"),
     (re.compile(r"\bspotify\b", re.IGNORECASE), "Spotify"),
     (re.compile(r"\bnetflix\b", re.IGNORECASE), "Netflix"),
-    (re.compile(r"\bgoogle\s+one\b", re.IGNORECASE), "Google One"),
+    (re.compile(r"\bgoogle[\s-]+one\b", re.IGNORECASE), "Google One"),
     (re.compile(r"\bchatgpt\b", re.IGNORECASE), "ChatGPT"),
 )
 
@@ -269,7 +272,10 @@ class ParsedReceiptRecord:
 
 
 _CURRENCY_TOKEN = (
+    r"(?:"
     r"(?:NT\$|TWD|US\$|USD|JPY|EUR|¥|￥|\$|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?"
+    r"|[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*(?:TWD|USD|JPY|EUR)\b"
+    r")"
 )
 _TOTAL_AMOUNT_RE = re.compile(
     rf"(?:grand\s+total|\btotal(?:\s+amount)?\b|\bamount\s+paid\b|\bbilled\b|總計|總金額|實付金額|合計|お支払い金額|請求金額)\s*[:：]?\s*({_CURRENCY_TOKEN})",
@@ -281,6 +287,10 @@ _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("JPY", re.compile(r"(?:¥|￥|JPY)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
     ("USD", re.compile(r"(?:US\$|USD|\$)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
     ("EUR", re.compile(r"(?:€|EUR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
+)
+_TRAILING_CURRENCY_RE = re.compile(
+    r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(TWD|USD|JPY|EUR)\b",
+    re.IGNORECASE,
 )
 
 
@@ -296,6 +306,17 @@ def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
             if MIN_AMOUNT <= value <= MAX_AMOUNT:
                 return value, currency
             return None
+
+    trailing = _TRAILING_CURRENCY_RE.search(text)
+    if trailing:
+        raw_number = trailing.group(1).replace(",", "")
+        currency = trailing.group(2).upper()
+        try:
+            value = Decimal(raw_number).quantize(Decimal("0.01"))
+            if MIN_AMOUNT <= value <= MAX_AMOUNT:
+                return value, currency
+        except InvalidOperation:
+            pass
     return None
 
 
@@ -464,7 +485,11 @@ def merge_same_item_records(
             continue
 
         details = (detail_lines_by_key or {}).get(key)
-        snippet = " | ".join(details)[:500] if details else first.raw_snippet
+        if details:
+            joined = " | ".join(details)
+            snippet = f"{joined[:997]}..." if len(joined) > 1000 else joined
+        else:
+            snippet = first.raw_snippet
         try:
             merged.append(
                 ParsedReceiptRecord(

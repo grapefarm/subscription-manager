@@ -35,16 +35,21 @@ _APPLE_LABELED_ITEM_ONLY_RE = re.compile(
     re.IGNORECASE,
 )
 
+_GARBAGE_APPLE_ITEM_RE = re.compile(
+    r"^(?:item|品項|項目|訂閱項目|subscription)\s*[:：]?$",
+    re.IGNORECASE,
+)
+
 _PLAN_STRIP_RE = re.compile(
     r"(?:\s*(?:\d+\s*(?:gb|tb)|premium|standard|basic|family|duo|student|individual|"
-    r"plus|pro|plan|annual|yearly|monthly|quarterly|subscription|storage|"
+    r"plus|pro|plan|annual|yearly|monthly|quarterly|subscription|storage|super|"
     r"(?:個人|家庭|雙人|學生|高級|標準|基本)?方案|年繳|年額|月繳|季繳))\s*$",
     re.IGNORECASE,
 )
 
 
 def _normalize_apple_item_name(raw_name: str) -> str:
-    cleaned = re.sub(r"\([^)]*\)", "", raw_name).strip()
+    cleaned = re.sub(r"\([^)]*\)|（[^）]*）", "", raw_name).strip()
     while True:
         stripped = _PLAN_STRIP_RE.sub("", cleaned).strip()
         if stripped == cleaned or not stripped:
@@ -59,11 +64,14 @@ def _normalize_apple_item_name(raw_name: str) -> str:
 def _infer_single_apple_item_name(clean_subject: str, clean_body: str) -> str:
     for match in _APPLE_LABELED_ITEM_ONLY_RE.finditer(clean_body):
         labeled = match.group(1).strip()
-        if SKIP_RECEIPT_ROW_RE.search(labeled):
+        if _GARBAGE_APPLE_ITEM_RE.match(labeled) or SKIP_RECEIPT_ROW_RE.search(labeled):
             continue
         canonical = canonicalize_known_service(labeled)
         if canonical is not None:
             return canonical
+        normalized = _normalize_apple_item_name(labeled)
+        if normalized and normalized != "Apple":
+            return normalized
 
     from_subject = canonicalize_known_service(clean_subject)
     if from_subject is not None:
@@ -72,6 +80,15 @@ def _infer_single_apple_item_name(clean_subject: str, clean_body: str) -> str:
     from_body = canonicalize_known_service(clean_body)
     if from_body is not None:
         return from_body
+
+    amt_match = re.search(_CURRENCY_TOKEN, clean_body, re.IGNORECASE)
+    if amt_match:
+        before = clean_body[: amt_match.start()].strip(" .:-")
+        last_part = re.split(r"[\r\n!?。！？]+|\.(?!\d)", before)[-1].strip(" .:-")
+        if last_part and not _GARBAGE_APPLE_ITEM_RE.match(last_part) and not SKIP_RECEIPT_ROW_RE.search(last_part):
+            normalized = _normalize_apple_item_name(last_part)
+            if normalized and normalized != "Apple":
+                return normalized
     return "Apple"
 
 
@@ -120,12 +137,16 @@ def parse_apple_email(
 
     item_tuples: list[tuple[str, str, str]] = []
     for match in _APPLE_ITEM_LINE_RE.finditer(clean_body):
-        raw_item = match.group(1)
-        if not SKIP_RECEIPT_ROW_RE.search(raw_item.strip()):
-            item_tuples.append((raw_item, match.group(2), match.group(0)))
+        raw_item = match.group(1).strip()
+        if not raw_item or _GARBAGE_APPLE_ITEM_RE.match(raw_item) or SKIP_RECEIPT_ROW_RE.search(raw_item):
+            continue
+        item_tuples.append((raw_item, match.group(2), match.group(0)))
 
     if not item_tuples:
         item_tuples = _extract_table_item_candidates(body)
+
+    if not item_tuples and re.search(r"(?:item|品項|項目|訂閱項目|subscription)\s*[:：]\s*(?:item|品項|項目|訂閱項目|subscription)\s*[:：]", clean_body, re.IGNORECASE):
+        return []
 
     if item_tuples:
         records: list[ParsedReceiptRecord] = []

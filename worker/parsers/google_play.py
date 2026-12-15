@@ -37,16 +37,21 @@ _LABELED_ITEM_ONLY_RE = re.compile(
     re.IGNORECASE,
 )
 
+_GARBAGE_ITEM_RE = re.compile(
+    r"^(?:item|品項|項目|商品|訂閱項目|subscription)\s*[:：]?$",
+    re.IGNORECASE,
+)
+
 _PLAN_STRIP_RE = re.compile(
     r"(?:\s*(?:\d+\s*(?:gb|tb)|premium|standard|basic|family|duo|student|individual|"
-    r"plus|pro|plan|annual|yearly|monthly|quarterly|subscription|storage|"
+    r"plus|pro|plan|annual|yearly|monthly|quarterly|subscription|storage|super|"
     r"(?:個人|家庭|雙人|學生|高級|標準|基本)?方案|年繳|年額|月繳|季繳))\s*$",
     re.IGNORECASE,
 )
 
 
 def _normalize_item_name(raw_name: str) -> str:
-    cleaned = re.sub(r"\([^)]*\)", "", raw_name).strip()
+    cleaned = re.sub(r"\([^)]*\)|（[^）]*）", "", raw_name).strip()
     while True:
         stripped = _PLAN_STRIP_RE.sub("", cleaned).strip()
         if stripped == cleaned or not stripped:
@@ -71,17 +76,81 @@ _AMOUNT_LABEL_ONLY_RE = re.compile(
 )
 
 
+_PROMO_SPAN_RE = re.compile(
+    r"<span\b[^>]*>\s*(?:try|watch|enjoy|get|upgrade|promo|ad|thanks\s+for\s+trying|想看|試用|免費|感謝試用)[^<]*</span>",
+    re.IGNORECASE,
+)
+_PROMO_CLAUSE_RE = re.compile(
+    r"^(?:try|watch|enjoy|get|upgrade|promo|ad|thanks\s+for\s+trying|想看|試用|免費|感謝試用)\b",
+    re.IGNORECASE,
+)
+_BOILERPLATE_UNKNOWN_RE = re.compile(
+    r"^(?:your\s+google\s+play\s+order(?:\s+receipt)?|google\s+play(?:\s+order|\s+receipt)?|"
+    r"order(?:\s+receipt)?|receipt|invoice|thank\s+you|感謝購買|收據|訂單|領収書)$",
+    re.IGNORECASE,
+)
+_PURE_MODIFIER_RE = re.compile(
+    r"^(?:premium|standard|basic|family|duo|student|individual|lite|plus|pro|plan|base\s+plan|"
+    r"annual|yearly|monthly|quarterly|方案|基本方案|個人|家庭|雙人|學生|高級|標準|基本|年繳|月繳)+$",
+    re.IGNORECASE,
+)
+
+
 def _segment_body_preserving_blocks(raw_body: str, *, break_on_span: bool = True) -> str:
     break_re = _BLOCK_BREAK_WITH_SPAN_RE if break_on_span else _BLOCK_BREAK_TAG_RE
-    text = break_re.sub("\n", raw_body)
+    source = raw_body if break_on_span else _PROMO_SPAN_RE.sub("\n", raw_body)
+    text = break_re.sub("\n", source)
     text = _ANY_TAG_RE.sub(" ", text)
     return html.unescape(text)
 
 
-def _find_service_before_amount_in_segmented(segmented: str) -> str | None:
+def _canonical_in_segment(segment: str) -> str | None:
+    for delim_re in (r"[:：]", r"\s+-\s+", r"[,，]"):
+        parts = [p.strip() for p in re.split(delim_re, segment) if p.strip()]
+        if len(parts) > 1:
+            left = parts[0]
+            right = parts[-1]
+            if _PROMO_CLAUSE_RE.search(left):
+                right_c = canonicalize_known_service(right)
+                if right_c is not None:
+                    return right_c
+            if _PROMO_CLAUSE_RE.search(right):
+                left_c = canonicalize_known_service(left)
+                if left_c is not None:
+                    return left_c
+            for right_part in reversed(parts[1:]):
+                if not _PROMO_CLAUSE_RE.search(right_part):
+                    right_canonical = canonicalize_known_service(right_part)
+                    if right_canonical is not None:
+                        return right_canonical
+    return canonicalize_known_service(segment)
+
+
+def _apply_paren_variant(
+    base_canonical: str,
+    raw_segment: str,
+    paren_contents: list[str],
+    placeholder_re: re.Pattern[str],
+) -> str:
+    if base_canonical != "YouTube":
+        return base_canonical
+    for idx_str in placeholder_re.findall(raw_segment):
+        inner = paren_contents[int(idx_str)].strip("()（） ")
+        if _PROMO_CLAUSE_RE.search(inner) or re.search(r"\b(?:promo|ad|free)\b", inner, re.IGNORECASE):
+            continue
+        if re.search(r"\bkids\b", inner, re.IGNORECASE):
+            return "YouTube Kids"
+        if re.search(r"\bmusic\b", inner, re.IGNORECASE):
+            return "YouTube Music"
+        if re.search(r"\btv\b", inner, re.IGNORECASE):
+            return "YouTube TV"
+    return base_canonical
+
+
+def _find_service_before_amount_in_segmented(segmented: str) -> tuple[str | None, str | None]:
     amt_match = re.search(_CURRENCY_TOKEN, segmented, re.IGNORECASE)
     if not amt_match:
-        return None
+        return None, None
     before_amount = segmented[: amt_match.start()]
     before_no_gpa = re.sub(r"(?:order|訂單)\s*GPA\.[0-9A-Za-z.-]+", "\n", before_amount, flags=re.IGNORECASE)
     paren_contents: list[str] = []
@@ -106,82 +175,105 @@ def _find_service_before_amount_in_segmented(segmented: str) -> str | None:
     ):
         raw_non_empty.pop()
     if not raw_non_empty:
-        return None
+        return None, None
 
     last_raw = raw_non_empty[-1]
     last_no_parens = placeholder_re.sub(" ", last_raw).strip(" .:-")
     if last_no_parens:
         canonical = _canonical_in_segment(last_no_parens)
         if canonical is not None:
-            return canonical
+            return _apply_paren_variant(canonical, last_raw, paren_contents, placeholder_re), last_no_parens
+        if _PURE_MODIFIER_RE.match(last_no_parens) and len(raw_non_empty) >= 2:
+            prev_no_parens = placeholder_re.sub(" ", raw_non_empty[-2]).strip(" .:-")
+            combined_prev = f"{prev_no_parens} {last_no_parens}".strip()
+            combined_canonical = _canonical_in_segment(combined_prev)
+            if combined_canonical is not None:
+                return combined_canonical, last_no_parens
+
     for idx_str in placeholder_re.findall(last_raw):
-        paren_canonical = _canonical_in_segment(paren_contents[int(idx_str)].strip("()（） "))
+        inner = paren_contents[int(idx_str)].strip("()（） ")
+        if _PROMO_CLAUSE_RE.search(inner) or re.search(r"\b(?:promo|ad)\b", inner, re.IGNORECASE):
+            continue
+        paren_canonical = _canonical_in_segment(inner)
         if paren_canonical is not None:
-            return paren_canonical
-    return None
+            return paren_canonical, last_no_parens
+
+    return None, last_no_parens
 
 
-def _canonical_in_segment(segment: str) -> str | None:
-    # If a segment has "promo: actual service" or "promo - actual service" where the right side
-    # itself names a known service (e.g. "Try YouTube TV: YouTube Premium"), prefer the right side.
-    # Otherwise (e.g. "YouTube TV: annual", "YouTube Kids：月繳"), match the whole segment.
-    for delim_re in (r"[:：]", r"\s+-\s+"):
-        parts = re.split(delim_re, segment)
-        if len(parts) > 1:
-            for right in reversed(parts[1:]):
-                right_canonical = canonicalize_known_service(right)
-                if right_canonical is not None:
-                    return right_canonical
-    return canonicalize_known_service(segment)
+def _clean_unknown_candidate(raw_candidate: str | None) -> str | None:
+    if not raw_candidate:
+        return None
+    cleaned = raw_candidate.strip(" ,，.。:-")
+    cleaned = re.sub(r"^(?:order|訂單)\s*(?:number|id|號碼)?\s*[:：]?\s*", "", cleaned, flags=re.IGNORECASE).strip()
+    if not cleaned or _GARBAGE_ITEM_RE.match(cleaned) or _BOILERPLATE_UNKNOWN_RE.match(cleaned):
+        return None
+    normalized = _normalize_item_name(cleaned)
+    if _BOILERPLATE_UNKNOWN_RE.match(normalized) or normalized == "Google Play":
+        return None
+    return normalized
 
 
 def _infer_item_name_from_text(clean_subject: str, clean_body: str, raw_body: str = "") -> str:
     for match in _LABELED_ITEM_ONLY_RE.finditer(clean_body):
         labeled = match.group(1).strip()
-        if SKIP_RECEIPT_ROW_RE.search(labeled):
+        if _GARBAGE_ITEM_RE.match(labeled) or SKIP_RECEIPT_ROW_RE.search(labeled):
             continue
         canonical = canonicalize_known_service(labeled)
         if canonical is not None:
             return canonical
+        unknown = _clean_unknown_candidate(labeled)
+        if unknown is not None:
+            return unknown
 
-    if re.search(r"youtube\s+tv", clean_subject, re.IGNORECASE):
+    if re.search(r"youtube[\s-]+tv", clean_subject, re.IGNORECASE):
         return "YouTube TV"
-    if re.search(r"youtube\s+kids", clean_subject, re.IGNORECASE):
+    if re.search(r"youtube[\s-]+kids", clean_subject, re.IGNORECASE):
         return "YouTube Kids"
-    if re.search(r"youtube\s+music", clean_subject, re.IGNORECASE):
+    if re.search(r"youtube[\s-]+music", clean_subject, re.IGNORECASE):
         return "YouTube Music"
 
     segmented = _segment_body_preserving_blocks(raw_body, break_on_span=True) if raw_body else clean_body
     amt_match = re.search(_CURRENCY_TOKEN, segmented, re.IGNORECASE)
+    unknown_candidate: str | None = None
     if amt_match:
-        canonical = _find_service_before_amount_in_segmented(segmented)
+        canonical, last_no_parens = _find_service_before_amount_in_segmented(segmented)
         if canonical is not None:
             return canonical
+        unknown_candidate = _clean_unknown_candidate(last_no_parens)
 
         if raw_body and "<span" in raw_body.lower():
             segmented_inline_span = _segment_body_preserving_blocks(raw_body, break_on_span=False)
-            canonical_inline = _find_service_before_amount_in_segmented(segmented_inline_span)
+            canonical_inline, inline_last = _find_service_before_amount_in_segmented(segmented_inline_span)
             if canonical_inline is not None:
                 return canonical_inline
+            if unknown_candidate is None:
+                unknown_candidate = _clean_unknown_candidate(inline_last)
 
         # Fallback 1: check same-line text immediately after the first amount
         after_same_line = segmented[amt_match.end():].split("\n", 1)[0]
         after_no_parens = _PARENS_RE.sub(" ", after_same_line)
-        after_first_sentence = re.split(r"[!?。！？]+|\.(?!\d)", after_no_parens, maxsplit=1)[0]
+        after_first_sentence = re.split(r"[!?。！？]+|\.(?!\d)", after_no_parens, maxsplit=1)[0].strip()
         after_canonical = canonicalize_known_service(after_first_sentence)
         if after_canonical is not None:
             return after_canonical
+        if unknown_candidate is None:
+            unknown_candidate = _clean_unknown_candidate(after_first_sentence)
 
     # Fallback 2: general service presence in body (body ads never decide TV / Kids / Music)
     combined = f"{clean_subject}\n{clean_body}".lower()
     if "youtube" in combined:
         return "YouTube"
+    if "netflix" in combined:
+        return "Netflix"
     if "spotify" in combined:
         return "Spotify"
     if "google one" in combined:
         return "Google One"
     if "chatgpt" in combined:
         return "ChatGPT"
+    if unknown_candidate is not None:
+        return unknown_candidate
     return "Google Play"
 
 
@@ -232,12 +324,17 @@ def parse_google_play_email(
 
     item_tuples: list[tuple[str, str, str]] = []
     for match in _LINE_ITEM_RE.finditer(clean_body):
-        raw_item = match.group(1)
-        if not SKIP_RECEIPT_ROW_RE.search(raw_item.strip()):
-            item_tuples.append((raw_item, match.group(2), match.group(0)))
+        raw_item = match.group(1).strip()
+        if not raw_item or _GARBAGE_ITEM_RE.match(raw_item) or SKIP_RECEIPT_ROW_RE.search(raw_item):
+            continue
+        item_tuples.append((raw_item, match.group(2), match.group(0)))
 
     if not item_tuples:
         item_tuples = _extract_table_item_candidates(body)
+
+    # If the body had "Item: Item:" garbage line with nothing else valid, return []
+    if not item_tuples and re.search(r"(?:item|品項|項目|商品|subscription|訂閱)\s*[:：]\s*(?:item|品項|項目|商品|subscription|訂閱)\s*[:：]", clean_body, re.IGNORECASE):
+        return []
 
     if item_tuples:
         records: list[ParsedReceiptRecord] = []

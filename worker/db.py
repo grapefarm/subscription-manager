@@ -65,6 +65,10 @@ def build_insert_params(user_id: UUID, record: ParsedReceiptRecord) -> dict[str,
     if not gmail_message_id or len(gmail_message_id) > 128:
         raise ValueError(f"Invalid gmail_message_id length: {len(gmail_message_id)}")
 
+    raw_snippet = record.raw_snippet
+    if len(raw_snippet) > 1000:
+        raw_snippet = f"{raw_snippet[:997]}..."
+
     return {
         "id": uuid4(),
         "user_id": user_id,
@@ -75,7 +79,7 @@ def build_insert_params(user_id: UUID, record: ParsedReceiptRecord) -> dict[str,
         "billing_date": record.billing_date,
         "next_billing_date": record.next_billing_date,
         "gmail_message_id": gmail_message_id,
-        "raw_snippet": record.raw_snippet[:500],
+        "raw_snippet": raw_snippet,
         "cycle": record.cycle,
         "category": record.category[:32] if record.category else None,
         "status": "pending",
