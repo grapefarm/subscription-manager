@@ -93,6 +93,9 @@ builder.Services
     });
 
 builder.Services.AddAuthorization();
+builder.Services.Configure<GmailOAuthOptions>(builder.Configuration.GetSection(GmailOAuthOptions.SectionName));
+builder.Services.AddSingleton<GmailTokenEncryptionService>();
+builder.Services.AddHttpClient<IGoogleOAuthClient, GoogleOAuthClient>();
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<IReminderNotifier, LoggingReminderNotifier>();
 builder.Services.AddHostedService<UpcomingBillingReminderService>();
@@ -270,6 +273,7 @@ authGroup.MapGet("/me", (ClaimsPrincipal principal) =>
 
 app.MapSubscriptionEndpoints();
 app.MapReceiptEndpoints();
+app.MapGmailOAuthEndpoints();
 
 app.Run();
 
