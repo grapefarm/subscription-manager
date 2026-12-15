@@ -1761,4 +1761,72 @@ def test_pr10a_round7_labeled_tax_rows_skipped_and_tax_named_apps_kept() -> None
             assert recs[0].item_name == expected_name
 
 
+def test_pr10a_round8_tax_only_labeled_emails_and_same_line_tax_total() -> None:
+    providers = [
+        ("Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "gp"),
+        ("Apple <no_reply@email.apple.com>", "Your receipt from Apple", "ap"),
+    ]
+
+    # 1. Emails whose only labeled line is a tax/subtotal row must return [] (no fake name)
+    tax_only_bodies = [
+        ("Item: Sales Tax NT$7 Billing date: 2026-12-16", "only-sales-tax"),
+        ("Item: Sales Tax 5% NT$7 Billing date: 2026-12-16", "only-sales-tax-pct"),
+        ("Item: Estimated Tax NT$7 Billing date: 2026-12-16", "only-est-tax"),
+        ("Item: Estimated VAT NT$7 Billing date: 2026-12-16", "only-est-vat"),
+        ("Item: Subtotal before tax NT$7 Billing date: 2026-12-16", "only-subtotal-before-tax"),
+        ("Item: Sales Tax NT$7. Billing date: 2026-12-16.", "only-sales-tax-period"),
+    ]
+    for body, tag in tax_only_bodies:
+        for sender, subject, pfx in providers:
+            recs = parse_email_by_sender(
+                sender=sender,
+                subject=subject,
+                body=body,
+                gmail_message_id=f"msg-r8-{pfx}-{tag}",
+            )
+            assert recs == [], f"Expected [] for {pfx} {body!r}, got {recs}"
+
+    # 2. Same-line tax + Total picks Total (270) and clean item name
+    same_line_cases = [
+        ("Item: Foo Pro Tax: NT$13 Total: NT$270\nBilling date: 2026-12-16", "Foo Pro", Decimal("270.00"), "colon"),
+        ("Item: Foo Pro Tax NT$13 Total NT$270\nBilling date: 2026-12-16", "Foo Pro", Decimal("270.00"), "bare"),
+        ("Item: Foo Pro VAT: NT$13 Total: NT$270\nBilling date: 2026-12-16", "Foo Pro", Decimal("270.00"), "vat-colon"),
+        ("Item: Foo Pro GST NT$13 Total NT$270\nBilling date: 2026-12-16", "Foo Pro", Decimal("270.00"), "gst-bare"),
+        ("Item: Foo Pro Subtotal: NT$257 Tax: NT$13 Total: NT$270\nBilling date: 2026-12-16", "Foo Pro", Decimal("270.00"), "sub-tax-tot"),
+        ("Item: Foo Pro 稅額：NT$13 總計：NT$270\n扣款日：2026-12-16", "Foo Pro", Decimal("270.00"), "zh-tax-tot"),
+        ("Item: Foo Pro Tax: NT$13\nTotal: NT$270\nBilling date: 2026-12-16", "Foo Pro", Decimal("270.00"), "multiline-colon"),
+        ("Item: Foo Pro Tax NT$13\nTotal NT$270\nBilling date: 2026-12-16", "Foo Pro", Decimal("270.00"), "multiline-bare"),
+    ]
+    for body, expected_name, expected_amt, tag in same_line_cases:
+        for sender, subject, pfx in providers:
+            recs = parse_email_by_sender(
+                sender=sender,
+                subject=subject,
+                body=body,
+                gmail_message_id=f"msg-r8-{pfx}-{tag}",
+            )
+            assert len(recs) == 1, f"Failed for {pfx} {tag}: {recs}"
+            assert recs[0].item_name == expected_name
+            assert recs[0].amount == expected_amt
+
+    # 3. Tax-included pricing must keep original amount and clean item name
+    tax_included_cases = [
+        ("Item: Foo Pro NT$270 (tax included)\nBilling date: 2026-12-16", "Foo Pro", Decimal("270.00"), "paren-tax-incl"),
+        ("Item: Spotify Premium NT$149 incl. tax\nBilling date: 2026-12-16", "Spotify", Decimal("149.00"), "incl-tax-after"),
+        ("Item: Foo Pro (incl. tax) NT$270\nBilling date: 2026-12-16", "Foo Pro", Decimal("270.00"), "incl-tax-before"),
+    ]
+    for body, expected_name, expected_amt, tag in tax_included_cases:
+        for sender, subject, pfx in providers:
+            recs = parse_email_by_sender(
+                sender=sender,
+                subject=subject,
+                body=body,
+                gmail_message_id=f"msg-r8-{pfx}-{tag}",
+            )
+            assert len(recs) == 1, f"Failed for {pfx} {tag}: {recs}"
+            assert recs[0].item_name == expected_name
+            assert recs[0].amount == expected_amt
+
+
+
 

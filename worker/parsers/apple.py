@@ -56,8 +56,21 @@ def _segment_apple_body(raw_body: str) -> str:
 
 def _infer_single_apple_item_name(clean_subject: str, clean_body: str) -> str:
     for match in _APPLE_LABELED_ITEM_ONLY_RE.finditer(clean_body):
-        labeled = truncate_labeled_item_text(match.group(1))
-        if not labeled or _GARBAGE_APPLE_ITEM_RE.match(labeled) or SKIP_RECEIPT_ROW_RE.search(labeled):
+        raw_labeled = re.sub(
+            rf"(?:\s*{_CURRENCY_TOKEN}|\s*(?:(?:next\s+)?billing\s+date|下次扣款日|扣款日|請求日|\d{{4}}[-./]\d{{1,2}}[-./]\d{{1,2}})).*$",
+            "",
+            match.group(1).strip(),
+            flags=re.IGNORECASE,
+        ).strip(" .:-:：,，")
+        if not raw_labeled or _GARBAGE_APPLE_ITEM_RE.match(raw_labeled) or SKIP_RECEIPT_ROW_RE.search(raw_labeled):
+            continue
+        labeled = truncate_labeled_item_text(raw_labeled)
+        if (
+            not labeled
+            or _GARBAGE_APPLE_ITEM_RE.match(labeled)
+            or SKIP_RECEIPT_ROW_RE.search(labeled)
+            or re.match(rf"^(?:{_CURRENCY_TOKEN})", labeled, re.IGNORECASE)
+        ):
             continue
         canonical = canonicalize_known_service(labeled)
         if canonical is not None:
@@ -121,32 +134,15 @@ def parse_apple_email(
 
     segmented_for_items = _segment_apple_body(body) if body else clean_body
     label_re = re.compile(r"(?:item|品項|項目|訂閱項目|subscription)\s*[:：]", re.IGNORECASE)
-    item_tuples, has_item_label = extract_labeled_item_tuples(segmented_for_items, label_re, _GARBAGE_APPLE_ITEM_RE)
+    item_tuples, has_item_label, valid_labeled_names = extract_labeled_item_tuples(
+        segmented_for_items, label_re, _GARBAGE_APPLE_ITEM_RE
+    )
 
     if not item_tuples:
         item_tuples = _extract_table_item_candidates(body)
 
-    if has_item_label and not item_tuples:
-        def _is_valid_labeled_text(val: str) -> bool:
-            stripped = re.sub(
-                r"^(?:(?:item|品項|項目|訂閱項目|subscription)\s*[:：]\s*)+",
-                "",
-                val.strip(),
-                flags=re.IGNORECASE,
-            ).strip()
-            return bool(
-                stripped
-                and not _GARBAGE_APPLE_ITEM_RE.match(stripped)
-                and not SKIP_RECEIPT_ROW_RE.search(stripped)
-                and not re.match(rf"^(?:{_CURRENCY_TOKEN})", stripped, re.IGNORECASE)
-            )
-
-        has_valid_labeled_name = any(
-            _is_valid_labeled_text(m.group(1))
-            for m in _APPLE_LABELED_ITEM_ONLY_RE.finditer(segmented_for_items)
-        )
-        if not has_valid_labeled_name:
-            return []
+    if has_item_label and not item_tuples and not valid_labeled_names:
+        return []
 
     if item_tuples:
         records: list[ParsedReceiptRecord] = []
@@ -186,7 +182,11 @@ def parse_apple_email(
         return []
 
     amount, currency = amount_currency
-    item_name = _infer_single_apple_item_name(clean_subject, clean_body)
+    item_name = (
+        _normalize_apple_item_name(valid_labeled_names[0])
+        if valid_labeled_names
+        else _infer_single_apple_item_name(clean_subject, clean_body)
+    )
     cycle = extract_cycle(combined, default="monthly")
     category = infer_category_by_service(item_name, "apple")
 

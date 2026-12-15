@@ -537,7 +537,8 @@ _LABELED_ITEM_BREAK_RE = re.compile(
     rf"|\d{{4}}[-./]\d{{1,2}}[-./]\d{{1,2}}"
     rf"|\d{{4}}\s*年\s*\d{{1,2}}\s*月\s*\d{{1,2}}\s*日"
     rf"|\s+(?:total|subtotal|amount|price)(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|twd|usd|jpy|\d)|$)"
-    rf"|\s+(?:tax|vat|gst)(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|twd|usd|jpy|\d))"
+    rf"|\s+(?:(?:sales|estimated|total)\s+)?(?:tax|vat|gst)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)))?(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|￥|€|twd|usd|jpy|eur|\d))"
+    rf"|(?:\s+|[,，。.;；\-]+)(?:稅額|營業稅|消費稅|消費税|稅金|稅|税|小計)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)|（[^）]*）))?(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|￥|€|twd|usd|jpy|eur|\d))"
     rf"|\s+(?:總計|合計|金額|價格|料金|billing\s+date|扣款日)(?=\s*[:：]|\s|$))",
     re.IGNORECASE,
 )
@@ -593,19 +594,66 @@ def normalize_labeled_item_name(raw_name: str, fallback: str) -> str:
     return unknown_candidate[:120] or fallback
 
 
+_TAX_SUBTOTAL_COLON_SUFFIX_RE = re.compile(
+    r"(?:"
+    r"(?:\s+|[,，。.;；\-+(（]+)(?:(?:sales|estimated|total)\s+)?(?:tax|vat|gst)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)))?"
+    r"|(?:\s+|[,，。.;；\-+(（]+)subtotal(?:\s+before\s+tax)?"
+    r"|(?:\s*|[,，。.;；\-+(（]+)(?:稅額|營業稅|消費稅|消費税|稅金|小計)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)|（[^）]*）))?"
+    r"|(?:\s+|[,，。.;；\-+(（]+)(?:稅|税)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)|（[^）]*）))?"
+    r")\s*[:：]\s*$",
+    re.IGNORECASE,
+)
+
+_TAX_SUBTOTAL_BARE_SUFFIX_RE = re.compile(
+    r"(?:"
+    r"(?:\s+|[,，。.;；\-+(（]+)(?:(?:sales|estimated|total)\s+)?(?:tax|vat|gst)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)))?"
+    r"|(?:\s+|[,，。.;；\-+(（]+)subtotal(?:\s+before\s+tax)?"
+    r"|(?:\s*|[,，。.;；\-+(（]+)(?:稅額|營業稅|消費稅|消費税|稅金|小計)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)|（[^）]*）))?"
+    r"|(?:\s+|[,，。.;；\-+(（]+)(?:稅|税)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)|（[^）]*）))?"
+    r")\s*$",
+    re.IGNORECASE,
+)
+
+_INCL_TAX_BEFORE_RE = re.compile(r"\b(?:incl\.?|including|with)\s*$", re.IGNORECASE)
+_TRAILING_DATE_CLAUSE_RE = re.compile(
+    r"\s*(?:(?:next\s+)?billing\s+date|下次扣款日|扣款日|請求日|\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日).*$",
+    re.IGNORECASE,
+)
+
+
+def _match_tax_or_subtotal_suffix(prefix: str, *, allow_bare: bool) -> re.Match[str] | None:
+    m = _TAX_SUBTOTAL_COLON_SUFFIX_RE.search(prefix)
+    if m is None and allow_bare:
+        m = _TAX_SUBTOTAL_BARE_SUFFIX_RE.search(prefix)
+    if m is not None and _INCL_TAX_BEFORE_RE.search(prefix[: m.start()]):
+        return None
+    return m
+
+
 def extract_labeled_item_tuples(
     segmented_text: str,
     label_re: re.Pattern[str],
     garbage_re: re.Pattern[str],
-) -> tuple[list[tuple[str, str, str]], bool]:
-    """Extract (raw_item, amount_text, snippet_lines) from labeled item lines.
+) -> tuple[list[tuple[str, str, str]], bool, list[str]]:
+    """Extract (raw_item, amount_text, snippet_lines) and valid labeled names.
 
     Only checks the label line itself or an immediately following line that starts
-    with a currency amount (skipping Tax/Total/footer lines so raw_snippet stays clean).
+    with a currency amount (skipping Tax/Total/footer lines so raw_snippet stays clean),
+    and returns valid_labeled_names computed under the exact same pre-truncation skip rules.
     """
     label_matches = list(label_re.finditer(segmented_text))
     has_item_label = bool(label_matches)
+    email_has_total = bool(_TOTAL_AMOUNT_RE.search(segmented_text))
     item_tuples: list[tuple[str, str, str]] = []
+    valid_labeled_names: list[str] = []
+
+    def _is_invalid_name(val: str) -> bool:
+        return (
+            not val
+            or bool(garbage_re.match(val))
+            or bool(SKIP_RECEIPT_ROW_RE.search(val))
+            or bool(re.match(rf"^(?:{_CURRENCY_TOKEN})", val, re.IGNORECASE))
+        )
 
     for idx, lbl_match in enumerate(label_matches):
         chunk_start = lbl_match.start()
@@ -616,34 +664,49 @@ def extract_labeled_item_tuples(
 
         first_line = lines[0]
         after_label_first = first_line[lbl_match.end() - chunk_start :].strip()
-        amt_match = re.search(rf"({_CURRENCY_TOKEN})", after_label_first, re.IGNORECASE)
-        if amt_match:
-            raw_before_truncate = after_label_first[: amt_match.start()].strip(" .:-:：,，")
-            if not raw_before_truncate or SKIP_RECEIPT_ROW_RE.search(raw_before_truncate):
-                continue
-            raw_item = truncate_labeled_item_text(after_label_first[: amt_match.start()])
-            amount_text = amt_match.group(1)
-            full_text = first_line
-        elif len(lines) >= 2 and not SKIP_RECEIPT_ROW_RE.search(lines[1]):
-            next_amt = re.match(rf"^\s*({_CURRENCY_TOKEN})", lines[1], re.IGNORECASE)
-            if not next_amt:
-                continue
-            raw_before_truncate = after_label_first.strip(" .:-:：,，")
-            if not raw_before_truncate or SKIP_RECEIPT_ROW_RE.search(raw_before_truncate):
-                continue
-            raw_item = truncate_labeled_item_text(after_label_first)
-            amount_text = next_amt.group(1)
-            full_text = f"{first_line} {lines[1]}"
+        amt_matches = list(re.finditer(rf"({_CURRENCY_TOKEN})", after_label_first, re.IGNORECASE))
+
+        raw_before_amt = (
+            after_label_first[: amt_matches[0].start()]
+            if amt_matches
+            else _TRAILING_DATE_CLAUSE_RE.sub("", after_label_first)
+        )
+        raw_before_truncate = raw_before_amt.strip(" .:-:：,，")
+        if _is_invalid_name(raw_before_truncate):
+            continue
+
+        if amt_matches:
+            prefix_0 = after_label_first[: amt_matches[0].start()]
+            tax_suffix = _match_tax_or_subtotal_suffix(
+                prefix_0, allow_bare=(len(amt_matches) >= 2 or email_has_total)
+            )
+            if tax_suffix is not None:
+                raw_item = truncate_labeled_item_text(prefix_0[: tax_suffix.start()]).strip(" .:-:：,，+(（")
+                if _is_invalid_name(raw_item):
+                    continue
+                valid_labeled_names.append(raw_item)
+                total_m = _TOTAL_AMOUNT_RE.search(after_label_first)
+                if total_m is not None:
+                    item_tuples.append((raw_item, total_m.group(1), first_line))
+                else:
+                    for cand_m in amt_matches[1:]:
+                        if _match_tax_or_subtotal_suffix(after_label_first[: cand_m.start()], allow_bare=True) is None:
+                            item_tuples.append((raw_item, cand_m.group(1), first_line))
+                            break
+            else:
+                raw_item = truncate_labeled_item_text(prefix_0)
+                if _is_invalid_name(raw_item):
+                    continue
+                valid_labeled_names.append(raw_item)
+                item_tuples.append((raw_item, amt_matches[0].group(1), first_line))
         else:
-            continue
+            raw_item = truncate_labeled_item_text(after_label_first)
+            if _is_invalid_name(raw_item):
+                continue
+            valid_labeled_names.append(raw_item)
+            if len(lines) >= 2 and not SKIP_RECEIPT_ROW_RE.search(lines[1]):
+                next_amt = re.match(rf"^\s*({_CURRENCY_TOKEN})", lines[1], re.IGNORECASE)
+                if next_amt:
+                    item_tuples.append((raw_item, next_amt.group(1), f"{first_line} {lines[1]}"))
 
-        if (
-            not raw_item
-            or garbage_re.match(raw_item)
-            or SKIP_RECEIPT_ROW_RE.search(raw_item)
-            or re.match(rf"^(?:{_CURRENCY_TOKEN})", raw_item, re.IGNORECASE)
-        ):
-            continue
-        item_tuples.append((raw_item, amount_text, full_text))
-
-    return item_tuples, has_item_label
+    return item_tuples, has_item_label, valid_labeled_names
