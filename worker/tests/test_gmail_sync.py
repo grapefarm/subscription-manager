@@ -139,7 +139,7 @@ def test_gmail_scan_five_providers_dedup_refresh_invalid_grant_demo_exclusion_an
                 """
             )
             for uid, email in [
-                (user_ok, f"ok_{uid_hex := user_ok.hex[:8]}@example.com"),
+                (user_ok, f"ok_{user_ok.hex[:8]}@example.com"),
                 (user_revoked, f"rev_{user_revoked.hex[:8]}@example.com"),
                 (user_demo, "demo@subman.app"),
             ]:
