@@ -18,6 +18,8 @@ from .base import (
     html_to_text,
     infer_category_by_service,
     merge_same_item_records,
+    normalize_labeled_item_name,
+    truncate_labeled_item_text,
 )
 
 _APPLE_KEYWORDS = re.compile(
@@ -41,27 +43,8 @@ _GARBAGE_APPLE_ITEM_RE = re.compile(
     re.IGNORECASE,
 )
 
-_PLAN_STRIP_RE = re.compile(
-    r"(?:\s*(?:\d+\s*(?:gb|tb)|premium|standard|basic|family|duo|student|individual|"
-    r"plus|pro|plan|annual|yearly|monthly|quarterly|subscription|storage|super|"
-    r"(?:個人|家庭|雙人|學生|高級|標準|基本)?方案|年繳|年額|月繳|季繳))\s*$",
-    re.IGNORECASE,
-)
-
-
 def _normalize_apple_item_name(raw_name: str) -> str:
-    cleaned = re.sub(r"\([^)]*\)|（[^）]*）", "", raw_name).strip()
-    while True:
-        stripped = re.sub(r"[\s\-:：,，]+$", "", cleaned)
-        stripped = _PLAN_STRIP_RE.sub("", stripped).strip()
-        stripped = re.sub(r"[\s\-:：,，]+$", "", stripped)
-        if stripped == cleaned or not stripped:
-            break
-        cleaned = stripped
-    canonical = canonicalize_known_service(cleaned)
-    if canonical is not None:
-        return canonical
-    return cleaned[:120] or "Apple"
+    return normalize_labeled_item_name(raw_name, "Apple")
 
 
 def _segment_apple_body(raw_body: str) -> str:
@@ -72,8 +55,8 @@ def _segment_apple_body(raw_body: str) -> str:
 
 def _infer_single_apple_item_name(clean_subject: str, clean_body: str) -> str:
     for match in _APPLE_LABELED_ITEM_ONLY_RE.finditer(clean_body):
-        labeled = match.group(1).strip()
-        if _GARBAGE_APPLE_ITEM_RE.match(labeled) or SKIP_RECEIPT_ROW_RE.search(labeled):
+        labeled = truncate_labeled_item_text(match.group(1))
+        if not labeled or _GARBAGE_APPLE_ITEM_RE.match(labeled) or SKIP_RECEIPT_ROW_RE.search(labeled):
             continue
         canonical = canonicalize_known_service(labeled)
         if canonical is not None:
@@ -144,12 +127,12 @@ def parse_apple_email(
     for idx, lbl_match in enumerate(label_matches):
         chunk_start = lbl_match.start()
         chunk_end = label_matches[idx + 1].start() if idx + 1 < len(label_matches) else len(segmented_for_items)
-        raw_chunk = segmented_for_items[chunk_start:chunk_end].split("\n", 1)[0].strip()
+        raw_chunk = segmented_for_items[chunk_start:chunk_end].strip()
         after_label = raw_chunk[lbl_match.end() - chunk_start :].strip()
         amt_match = re.search(rf"({_CURRENCY_TOKEN})", after_label, re.IGNORECASE)
         if not amt_match:
             continue
-        raw_item = after_label[: amt_match.start()].strip(" .:-")
+        raw_item = truncate_labeled_item_text(after_label[: amt_match.start()])
         if (
             not raw_item
             or _GARBAGE_APPLE_ITEM_RE.match(raw_item)

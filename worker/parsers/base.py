@@ -527,3 +527,68 @@ def merge_same_item_records(
         except ValueError:
             continue
     return merged
+
+
+_LABELED_ITEM_BREAK_RE = re.compile(
+    rf"(?:\r?\n"
+    rf"|\.\s+"
+    rf"|。"
+    rf"|,\s+"
+    rf"|，"
+    rf"|{_CURRENCY_TOKEN}"
+    rf"|\d{{4}}[-./]\d{{1,2}}[-./]\d{{1,2}}"
+    rf"|\d{{4}}\s*年\s*\d{{1,2}}\s*月\s*\d{{1,2}}\s*日"
+    rf"|\s+(?:total|subtotal|amount|price)(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|twd|usd|jpy|\d)|$)"
+    rf"|\s+(?:總計|合計|金額|價格|料金|billing\s+date|扣款日)(?=\s*[:：]|\s|$))",
+    re.IGNORECASE,
+)
+
+_KNOWN_PLAN_STRIP_RE = re.compile(
+    r"(?:\s*(?:\d+\s*(?:gb|tb)|premium|standard|basic|family|duo|student|individual|"
+    r"plus|pro|plan|annual|yearly|monthly|quarterly|subscription|storage|super|"
+    r"(?:個人|家庭|雙人|學生|高級|標準|基本)?方案|年繳|年額|月繳|季繳))\s*$",
+    re.IGNORECASE,
+)
+
+_UNKNOWN_CYCLE_STORAGE_STRIP_RE = re.compile(
+    r"(?:\s*(?:with\s+)?(?:\d+\s*(?:gb|tb)(?:\s+storage)?|annual|yearly|monthly|quarterly|subscription|年繳|年額|月繳|季繳))\s*$",
+    re.IGNORECASE,
+)
+
+
+def truncate_labeled_item_text(text: str) -> str:
+    """Truncate labeled item text at the first sentence break, currency, date, or total label."""
+    stripped = text.strip()
+    if not stripped:
+        return ""
+    m = _LABELED_ITEM_BREAK_RE.search(stripped)
+    if m:
+        stripped = stripped[: m.start()]
+    return stripped.strip(" .:-:：,，")
+
+
+def normalize_labeled_item_name(raw_name: str, fallback: str) -> str:
+    """Canonicalize known services; for unknown labeled services keep plan words and strip only cycle/storage/trailing punct."""
+    no_parens = re.sub(r"\([^)]*\)|（[^）]*）", "", raw_name).strip()
+
+    known_candidate = no_parens
+    while True:
+        stripped = re.sub(r"[\s\-:：,，]+$", "", known_candidate)
+        stripped = _KNOWN_PLAN_STRIP_RE.sub("", stripped).strip()
+        stripped = re.sub(r"[\s\-:：,，]+$", "", stripped)
+        if stripped == known_candidate or not stripped:
+            break
+        known_candidate = stripped
+    canonical = canonicalize_known_service(known_candidate)
+    if canonical is not None:
+        return canonical
+
+    unknown_candidate = no_parens
+    while True:
+        stripped = re.sub(r"[\s\-:：,，.。]+$", "", unknown_candidate)
+        stripped = _UNKNOWN_CYCLE_STORAGE_STRIP_RE.sub("", stripped).strip()
+        stripped = re.sub(r"[\s\-:：,，.。]+$", "", stripped)
+        if stripped == unknown_candidate or not stripped:
+            break
+        unknown_candidate = stripped
+    return unknown_candidate[:120] or fallback
