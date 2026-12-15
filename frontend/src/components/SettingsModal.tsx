@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent } from 'react';
-import { Mail, Unlink, X } from 'lucide-react';
+import { AlertTriangle, Mail, Unlink, X } from 'lucide-react';
 import type { GmailStatus } from '../api/gmail';
 import type { ExportedSubscription } from '../api/subscriptions';
 
@@ -136,9 +136,10 @@ export function SettingsModal({
             {gmailStatus.status === 'revoked' && (
               <div
                 role="alert"
-                className="rounded-lg bg-warning-subtle px-3.5 py-2.5 text-body-sm text-warning-ink"
+                className="flex items-center gap-2 rounded-lg bg-warning-bg px-3.5 py-2.5 text-body-sm text-warning"
               >
-                Gmail 連結已失效，請重新連結
+                <AlertTriangle size={20} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
+                <span>Gmail 連結已失效，請重新連結</span>
               </div>
             )}
 

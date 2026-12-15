@@ -141,13 +141,19 @@ WHERE gt.status = 'active'
 ORDER BY gt.updated_at ASC
 """
 
-UPDATE_GMAIL_TOKEN_AFTER_SCAN_SQL = """
+UPDATE_REFRESHED_GMAIL_TOKEN_SQL = """
 UPDATE gmail_tokens
 SET encrypted_refresh_token = %(encrypted_refresh_token)s,
     access_token_expires_at = %(access_token_expires_at)s,
-    last_scanned_at = %(last_scanned_at)s,
     updated_at = %(updated_at)s,
     last_error_code = NULL
+WHERE user_id = %(user_id)s
+"""
+
+UPDATE_GMAIL_TOKEN_LAST_SCANNED_SQL = """
+UPDATE gmail_tokens
+SET last_scanned_at = %(last_scanned_at)s,
+    updated_at = %(updated_at)s
 WHERE user_id = %(user_id)s
 """
 
@@ -178,22 +184,41 @@ def fetch_active_gmail_tokens(database_url: str) -> list[ActiveGmailToken]:
     return tokens
 
 
-def update_gmail_token_after_scan(
+def update_refreshed_gmail_token(
     database_url: str,
     user_id: UUID,
     encrypted_refresh_token: str,
     access_token_expires_at: datetime | None,
-    last_scanned_at: datetime,
 ) -> None:
+    """Persist rotated/re-encrypted refresh token and access_token_expires_at immediately after refresh."""
     now = datetime.now(timezone.utc)
     with psycopg.connect(database_url) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                UPDATE_GMAIL_TOKEN_AFTER_SCAN_SQL,
+                UPDATE_REFRESHED_GMAIL_TOKEN_SQL,
                 {
                     "user_id": user_id,
                     "encrypted_refresh_token": encrypted_refresh_token,
                     "access_token_expires_at": access_token_expires_at,
+                    "updated_at": now,
+                },
+            )
+        conn.commit()
+
+
+def update_gmail_token_last_scanned(
+    database_url: str,
+    user_id: UUID,
+    last_scanned_at: datetime,
+) -> None:
+    """Update last_scanned_at after a full scan/parse/insert succeeds."""
+    now = datetime.now(timezone.utc)
+    with psycopg.connect(database_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                UPDATE_GMAIL_TOKEN_LAST_SCANNED_SQL,
+                {
+                    "user_id": user_id,
                     "last_scanned_at": last_scanned_at,
                     "updated_at": now,
                 },

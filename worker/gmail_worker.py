@@ -17,7 +17,8 @@ from db import (
     fetch_active_gmail_tokens,
     insert_pending_receipts_batch,
     mark_gmail_token_revoked,
-    update_gmail_token_after_scan,
+    update_gmail_token_last_scanned,
+    update_refreshed_gmail_token,
 )
 from gmail_client import InvalidGrantError, fetch_five_provider_messages, refresh_access_token
 from parsers import ParsedReceiptRecord, parse_email_by_sender
@@ -53,28 +54,44 @@ def _dedup_batch_records(records: list[ParsedReceiptRecord]) -> list[ParsedRecei
     return unique
 
 
-def process_messages(messages: list[Any]) -> list[ParsedReceiptRecord]:
-    """Parse raw email payloads into normalized pending receipt records, skipping malformed items."""
+def process_messages_with_stats(messages: list[Any]) -> tuple[list[ParsedReceiptRecord], int]:
+    """Parse raw email payloads into normalized pending receipt records, counting malformed items."""
     parsed: list[ParsedReceiptRecord] = []
+    bad_messages = 0
     if not isinstance(messages, list):
-        return parsed
+        return parsed, bad_messages
 
     for msg in messages:
         if not isinstance(msg, dict):
+            bad_messages += 1
+            logger.warning("Skipping non-dict Gmail message item error_type=TypeError")
             continue
+        msg_id = str(msg.get("gmail_message_id") or "")
         received_dt = _parse_optional_iso_date(msg.get("received_date"))
         try:
             records = parse_email_by_sender(
                 sender=str(msg.get("sender") or ""),
                 subject=str(msg.get("subject") or ""),
                 body=str(msg.get("body") or ""),
-                gmail_message_id=str(msg.get("gmail_message_id") or ""),
+                gmail_message_id=msg_id,
                 received_date=received_dt,
             )
             parsed.extend(records)
-        except Exception:
+        except Exception as exc:
+            bad_messages += 1
+            logger.warning(
+                "Skipping unparseable Gmail message_id=%s error_type=%s",
+                msg_id,
+                type(exc).__name__,
+            )
             continue
-    return _dedup_batch_records(parsed)
+    return _dedup_batch_records(parsed), bad_messages
+
+
+def process_messages(messages: list[Any]) -> list[ParsedReceiptRecord]:
+    """Parse raw email payloads into normalized pending receipt records, skipping malformed items."""
+    records, _ = process_messages_with_stats(messages)
+    return records
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +101,7 @@ class GmailScanSummary:
     failed_users: int
     inserted_receipts: int
     skipped_receipts: int
+    bad_messages: int = 0
 
 
 def scan_all_active_users(
@@ -101,6 +119,7 @@ def scan_all_active_users(
     failed_users = 0
     inserted_receipts = 0
     skipped_receipts = 0
+    bad_messages = 0
 
     for token_row in active_tokens:
         try:
@@ -121,13 +140,22 @@ def scan_all_active_users(
                 token_row.user_id,
                 encryption_key_b64,
             )
+            update_refreshed_gmail_token(
+                database_url=database_url,
+                user_id=token_row.user_id,
+                encrypted_refresh_token=re_encrypted_rt,
+                access_token_expires_at=refreshed.access_token_expires_at,
+            )
 
-            raw_messages = fetch_five_provider_messages(
+            fetch_result = fetch_five_provider_messages(
                 access_token=refreshed.access_token,
                 max_per_provider=100,
                 http_client=http_client,
             )
-            records = process_messages(raw_messages)
+            records, parse_bad = process_messages_with_stats(fetch_result.messages)
+            user_bad = fetch_result.bad_messages + parse_bad
+            bad_messages += user_bad
+
             batch_result = insert_pending_receipts_batch(
                 database_url,
                 token_row.user_id,
@@ -135,11 +163,9 @@ def scan_all_active_users(
             )
 
             scan_time = datetime.now(timezone.utc)
-            update_gmail_token_after_scan(
+            update_gmail_token_last_scanned(
                 database_url=database_url,
                 user_id=token_row.user_id,
-                encrypted_refresh_token=re_encrypted_rt,
-                access_token_expires_at=refreshed.access_token_expires_at,
                 last_scanned_at=scan_time,
             )
 
@@ -147,12 +173,13 @@ def scan_all_active_users(
             inserted_receipts += batch_result.inserted
             skipped_receipts += batch_result.skipped
             logger.info(
-                "Scanned user_id=%s messages=%d parsed=%d inserted=%d skipped=%d",
+                "Scanned user_id=%s messages=%d parsed=%d inserted=%d skipped=%d bad_messages=%d",
                 token_row.user_id,
-                len(raw_messages),
+                len(fetch_result.messages),
                 len(records),
                 batch_result.inserted,
                 batch_result.skipped,
+                user_bad,
             )
         except InvalidGrantError:
             mark_gmail_token_revoked(database_url, token_row.user_id, "invalid_grant")
@@ -172,6 +199,7 @@ def scan_all_active_users(
         failed_users=failed_users,
         inserted_receipts=inserted_receipts,
         skipped_receipts=skipped_receipts,
+        bad_messages=bad_messages,
     )
 
 

@@ -66,8 +66,13 @@ def test_cross_language_aes_gcm_roundtrip_and_aad_isolation() -> None:
 
 def test_five_provider_queries_contain_newer_than_35d() -> None:
     assert len(FIVE_PROVIDER_QUERIES) == 5
+    queries = dict(FIVE_PROVIDER_QUERIES)
     for _, q in FIVE_PROVIDER_QUERIES:
         assert "newer_than:35d" in q
+    assert (
+        queries["youtube"]
+        == "from:youtube.com subject:(receipt OR payment OR subscription OR Premium OR 收據 OR 付款 OR 訂閱) newer_than:35d"
+    )
 
 
 def test_gmail_scan_five_providers_dedup_refresh_invalid_grant_demo_exclusion_and_safe_logs(
@@ -359,6 +364,7 @@ def test_scan_all_active_users_unit_mocked(monkeypatch: pytest.MonkeyPatch, capl
     inserted_records = []
     revoked_calls: list[tuple[UUID, str]] = []
     updated_calls: list[tuple[UUID, str]] = []
+    scanned_at_calls: list[UUID] = []
 
     monkeypatch.setattr(gmail_worker, "fetch_active_gmail_tokens", lambda _url: tokens)
     monkeypatch.setattr(
@@ -368,8 +374,13 @@ def test_scan_all_active_users_unit_mocked(monkeypatch: pytest.MonkeyPatch, capl
     )
     monkeypatch.setattr(
         gmail_worker,
-        "update_gmail_token_after_scan",
+        "update_refreshed_gmail_token",
         lambda **kw: updated_calls.append((kw["user_id"], kw["encrypted_refresh_token"])),
+    )
+    monkeypatch.setattr(
+        gmail_worker,
+        "update_gmail_token_last_scanned",
+        lambda **kw: scanned_at_calls.append(kw["user_id"]),
     )
 
     def fake_insert(_url: str, _uid: UUID, recs):
@@ -425,6 +436,138 @@ def test_scan_all_active_users_unit_mocked(monkeypatch: pytest.MonkeyPatch, capl
     assert len(inserted_records) == 5
     assert revoked_calls == [(user_revoked, "invalid_grant")]
     assert len(updated_calls) == 1
+    assert scanned_at_calls == [user_ok]
     assert decrypt_refresh_token(updated_calls[0][1], user_ok, TEST_KEY_B64) == "1//rt-ok"
     assert "csec" not in caplog.text
     assert "ya29.ok" not in caplog.text
+
+
+def test_bad_messages_counted_for_http_500_and_corrupt_base64(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import gmail_worker
+    from db import ActiveGmailToken, InsertBatchResult
+
+    user_ok = uuid4()
+    tokens = [ActiveGmailToken(user_ok, encrypt_refresh_token("1//rt-ok", user_ok, TEST_KEY_B64), None)]
+    monkeypatch.setattr(gmail_worker, "fetch_active_gmail_tokens", lambda _url: tokens)
+    monkeypatch.setattr(gmail_worker, "update_refreshed_gmail_token", lambda **_kw: None)
+    monkeypatch.setattr(gmail_worker, "update_gmail_token_last_scanned", lambda **_kw: None)
+    monkeypatch.setattr(
+        gmail_worker,
+        "insert_pending_receipts_batch",
+        lambda _u, _uid, recs: InsertBatchResult(inserted=len(list(recs)), skipped=0),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/token":
+            return httpx.Response(200, json={"access_token": "ya29.ok", "expires_in": 3600})
+        if request.url.path == "/gmail/v1/users/me/messages":
+            q = request.url.params.get("q", "")
+            if "netflix.com" in q:
+                return httpx.Response(
+                    200,
+                    json={"messages": [{"id": "m-good"}, {"id": "m-500"}, {"id": "m-bad64"}]},
+                )
+            return httpx.Response(200, json={"messages": []})
+        if request.url.path == "/gmail/v1/users/me/messages/m-good":
+            return httpx.Response(
+                200,
+                json=_make_gmail_message(
+                    "m-good",
+                    "Netflix <info@mailer.netflix.com>",
+                    "Netflix receipt",
+                    "NT$390 Billing date: 2026-12-15",
+                ),
+            )
+        if request.url.path == "/gmail/v1/users/me/messages/m-500":
+            return httpx.Response(500, json={"error": "server_error"})
+        if request.url.path == "/gmail/v1/users/me/messages/m-bad64":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "m-bad64",
+                    "payload": {
+                        "mimeType": "text/plain",
+                        "headers": [
+                            {"name": "From", "value": "Netflix <info@mailer.netflix.com>"},
+                            {"name": "Subject", "value": "Netflix receipt"},
+                        ],
+                        "body": {"data": "!!!not-valid-base64!!!"},
+                    },
+                },
+            )
+        return httpx.Response(404)
+
+    with caplog.at_level(logging.WARNING):
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            summary = scan_all_active_users(
+                database_url="postgresql://unused",
+                encryption_key_b64=TEST_KEY_B64,
+                client_id="cid",
+                client_secret="csec",
+                http_client=client,
+            )
+
+    assert summary.scanned_users == 1
+    assert summary.inserted_receipts == 1
+    assert summary.bad_messages == 2
+    assert "m-500" in caplog.text
+    assert "m-bad64" in caplog.text
+
+
+def test_token_persisted_immediately_after_refresh_even_when_gmail_list_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import gmail_worker
+    from db import ActiveGmailToken
+
+    user_ok = uuid4()
+    tokens = [ActiveGmailToken(user_ok, encrypt_refresh_token("1//old-rt", user_ok, TEST_KEY_B64), None)]
+    refreshed_writes: list[tuple[UUID, str, datetime | None]] = []
+    last_scanned_writes: list[UUID] = []
+
+    monkeypatch.setattr(gmail_worker, "fetch_active_gmail_tokens", lambda _url: tokens)
+    monkeypatch.setattr(
+        gmail_worker,
+        "update_refreshed_gmail_token",
+        lambda **kw: refreshed_writes.append(
+            (kw["user_id"], kw["encrypted_refresh_token"], kw["access_token_expires_at"])
+        ),
+    )
+    monkeypatch.setattr(
+        gmail_worker,
+        "update_gmail_token_last_scanned",
+        lambda **kw: last_scanned_writes.append(kw["user_id"]),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/token":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "ya29.ok",
+                    "expires_in": 3600,
+                    "refresh_token": "1//rotated-rt",
+                },
+            )
+        if request.url.path == "/gmail/v1/users/me/messages":
+            return httpx.Response(500, json={"error": "gmail_down"})
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        summary = scan_all_active_users(
+            database_url="postgresql://unused",
+            encryption_key_b64=TEST_KEY_B64,
+            client_id="cid",
+            client_secret="csec",
+            http_client=client,
+        )
+
+    assert summary.failed_users == 1
+    assert summary.scanned_users == 0
+    assert len(refreshed_writes) == 1
+    assert decrypt_refresh_token(refreshed_writes[0][1], user_ok, TEST_KEY_B64) == "1//rotated-rt"
+    assert refreshed_writes[0][2] is not None
+    assert last_scanned_writes == []

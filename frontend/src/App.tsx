@@ -139,7 +139,6 @@ export default function App() {
     try {
       const nextGmail = await fetchGmailStatus(loadStoredAuth() ?? latestAuth, setAuth);
       setGmailStatus(nextGmail);
-      setGmailError(null);
     } catch {
       // Keep dashboard core numbers unaffected if Gmail status fails
     }
@@ -241,7 +240,6 @@ export default function App() {
       .then((nextGmail) => {
         if (!cancelled) {
           setGmailStatus(nextGmail);
-          setGmailError(null);
         }
       })
       .catch(() => {
@@ -574,6 +572,18 @@ export default function App() {
       return;
     }
     const params = new URLSearchParams(window.location.search);
+    const oauthError = params.get('error');
+    if (oauthError) {
+      window.history.replaceState(null, '', '/');
+      setGmailError(
+        oauthError === 'access_denied'
+          ? '已取消 Gmail 授權，若要自動掃描收據請重新連結。'
+          : 'Gmail 授權失敗，請重新連結。'
+      );
+      setSettingsOpen(true);
+      return;
+    }
+
     const code = params.get('code');
     const state = params.get('state');
     if (!code || !state) {

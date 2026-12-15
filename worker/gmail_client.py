@@ -4,10 +4,13 @@ import base64
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+import logging
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 
@@ -17,7 +20,7 @@ GMAIL_MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 FIVE_PROVIDER_QUERIES: tuple[tuple[str, str], ...] = (
     ("netflix", "from:netflix.com subject:(payment OR receipt OR 付款) newer_than:35d"),
     ("spotify", "from:spotify.com subject:(receipt OR 收據) newer_than:35d"),
-    ("youtube", "from:youtube.com subject:(receipt OR payment OR 付款 OR 收據) newer_than:35d"),
+    ("youtube", "from:youtube.com subject:(receipt OR payment OR subscription OR Premium OR 收據 OR 付款 OR 訂閱) newer_than:35d"),
     ("google_play", "from:googleplay-noreply@google.com subject:(receipt OR order) newer_than:35d"),
     ("apple", "from:no_reply@email.apple.com subject:(Your receipt from Apple) newer_than:35d"),
 )
@@ -82,8 +85,9 @@ def refresh_access_token(
 
 
 def _decode_base64url(data: str) -> str:
-    padded = data + "=" * (-len(data) % 4)
-    return base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8", errors="replace")
+    cleaned = "".join(data.split())
+    padded = cleaned + "=" * (-len(cleaned) % 4)
+    return base64.b64decode(padded.encode("ascii"), altchars=b"-_", validate=True).decode("utf-8", errors="replace")
 
 
 def _extract_body_parts(payload: dict[str, Any]) -> tuple[list[str], list[str]]:
@@ -149,12 +153,18 @@ def decode_gmail_message(raw_message: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+@dataclass(frozen=True, slots=True)
+class GmailFetchResult:
+    messages: list[dict[str, Any]]
+    bad_messages: int
+
+
 def fetch_five_provider_messages(
     *,
     access_token: str,
     max_per_provider: int = 100,
     http_client: httpx.Client | None = None,
-) -> list[dict[str, Any]]:
+) -> GmailFetchResult:
     """Query Gmail API for the 5 providers (newer_than:35d, max 100 each), deduplicating message IDs."""
     owns_client = http_client is None
     client = http_client or httpx.Client(timeout=20.0)
@@ -203,6 +213,7 @@ def fetch_five_provider_messages(
                     break
 
         decoded_messages: list[dict[str, Any]] = []
+        bad_messages = 0
         for mid in ordered_ids:
             try:
                 msg_resp = client.get(
@@ -212,11 +223,16 @@ def fetch_five_provider_messages(
                 )
                 msg_resp.raise_for_status()
                 decoded_messages.append(decode_gmail_message(msg_resp.json()))
-            except Exception:
-                # Per-message failure isolation: skip this message and continue
+            except Exception as exc:
+                bad_messages += 1
+                logger.warning(
+                    "Skipping bad Gmail message_id=%s error_type=%s",
+                    mid,
+                    type(exc).__name__,
+                )
                 continue
 
-        return decoded_messages
+        return GmailFetchResult(messages=decoded_messages, bad_messages=bad_messages)
     finally:
         if owns_client:
             client.close()

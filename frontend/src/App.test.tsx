@@ -1222,4 +1222,82 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
     });
     expect(screen.getByRole('button', { name: '重新連結 Gmail' })).toBeInTheDocument();
   });
+
+  it('keeps missing_refresh_token error visible after /api/gmail/status resolves', async () => {
+    localStorage.setItem(
+      'subman_auth',
+      JSON.stringify({
+        accessToken: 'test-access',
+        refreshToken: 'test-refresh',
+        expiresAt: '2099-01-01T00:00:00Z',
+        user: { id: 'user-1', email: 'normal@example.com' },
+      })
+    );
+    window.history.replaceState(null, '', '/auth/gmail/callback?code=c1&state=s1');
+
+    server.use(
+      http.get(`${API_BASE}/api/gmail/status`, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return HttpResponse.json({
+          isDemo: false,
+          connected: false,
+          status: 'disconnected',
+          lastScannedAt: null,
+          lastErrorCode: null,
+        });
+      }),
+      http.post(`${API_BASE}/api/gmail/oauth/callback`, () =>
+        HttpResponse.json(
+          {
+            message: '未取得 Gmail refresh token，請重新連結並同意授權。',
+            errorCode: 'missing_refresh_token',
+          },
+          { status: 400 }
+        )
+      )
+    );
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('未取得 Gmail refresh token，請重新連結並同意授權。')).toBeInTheDocument();
+    });
+    // Wait past status resolution to confirm error was NOT wiped
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(screen.getByText('未取得 Gmail refresh token，請重新連結並同意授權。')).toBeInTheDocument();
+  });
+
+  it('shows denial message and opens SettingsModal when callback receives error=access_denied', async () => {
+    localStorage.setItem(
+      'subman_auth',
+      JSON.stringify({
+        accessToken: 'test-access',
+        refreshToken: 'test-refresh',
+        expiresAt: '2099-01-01T00:00:00Z',
+        user: { id: 'user-1', email: 'normal@example.com' },
+      })
+    );
+    window.history.replaceState(null, '', '/auth/gmail/callback?error=access_denied');
+
+    server.use(
+      http.get(`${API_BASE}/api/gmail/status`, () =>
+        HttpResponse.json({
+          isDemo: false,
+          connected: false,
+          status: 'disconnected',
+          lastScannedAt: null,
+          lastErrorCode: null,
+        })
+      )
+    );
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('已取消 Gmail 授權，若要自動掃描收據請重新連結。')
+      ).toBeInTheDocument();
+    });
+    expect(window.location.pathname).toBe('/');
+  });
 });
