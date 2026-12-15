@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+import html
 import re
 
 from .base import (
@@ -14,9 +15,12 @@ from .base import (
     extract_billing_dates,
     extract_cycle,
     extract_html_table_cells,
+    extract_labeled_item_tuples,
     html_to_text,
     infer_category_by_service,
     merge_same_item_records,
+    normalize_labeled_item_name,
+    truncate_labeled_item_text,
 )
 
 _APPLE_KEYWORDS = re.compile(
@@ -35,35 +39,45 @@ _APPLE_LABELED_ITEM_ONLY_RE = re.compile(
     re.IGNORECASE,
 )
 
-_PLAN_STRIP_RE = re.compile(
-    r"(?:\s*(?:\d+\s*(?:gb|tb)|premium|standard|basic|family|duo|student|individual|"
-    r"plus|pro|plan|annual|yearly|monthly|quarterly|subscription|storage|"
-    r"(?:個人|家庭|雙人|學生|高級|標準|基本)?方案|年繳|年額|月繳|季繳))\s*$",
+_GARBAGE_APPLE_ITEM_RE = re.compile(
+    r"^(?:item|品項|項目|訂閱項目|subscription)\s*[:：]?$",
     re.IGNORECASE,
 )
 
-
 def _normalize_apple_item_name(raw_name: str) -> str:
-    cleaned = re.sub(r"\([^)]*\)", "", raw_name).strip()
-    while True:
-        stripped = _PLAN_STRIP_RE.sub("", cleaned).strip()
-        if stripped == cleaned or not stripped:
-            break
-        cleaned = stripped
-    canonical = canonicalize_known_service(cleaned)
-    if canonical is not None:
-        return canonical
-    return cleaned[:120] or "Apple"
+    return normalize_labeled_item_name(raw_name, "Apple")
+
+
+def _segment_apple_body(raw_body: str) -> str:
+    text = re.sub(r"</?(?:p|div|br|li|tr|td|th|h[1-6])\b[^>]*>", "\n", raw_body, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return html.unescape(text)
 
 
 def _infer_single_apple_item_name(clean_subject: str, clean_body: str) -> str:
     for match in _APPLE_LABELED_ITEM_ONLY_RE.finditer(clean_body):
-        labeled = match.group(1).strip()
-        if SKIP_RECEIPT_ROW_RE.search(labeled):
+        raw_labeled = re.sub(
+            rf"(?:\s*{_CURRENCY_TOKEN}|\s*(?:(?:next\s+)?billing\s+date|下次扣款日|扣款日|請求日|\d{{4}}[-./]\d{{1,2}}[-./]\d{{1,2}})).*$",
+            "",
+            match.group(1).strip(),
+            flags=re.IGNORECASE,
+        ).strip(" .:-:：,，")
+        if not raw_labeled or _GARBAGE_APPLE_ITEM_RE.match(raw_labeled) or SKIP_RECEIPT_ROW_RE.search(raw_labeled):
+            continue
+        labeled = truncate_labeled_item_text(raw_labeled)
+        if (
+            not labeled
+            or _GARBAGE_APPLE_ITEM_RE.match(labeled)
+            or SKIP_RECEIPT_ROW_RE.search(labeled)
+            or re.match(rf"^(?:{_CURRENCY_TOKEN})", labeled, re.IGNORECASE)
+        ):
             continue
         canonical = canonicalize_known_service(labeled)
         if canonical is not None:
             return canonical
+        normalized = _normalize_apple_item_name(labeled)
+        if normalized and normalized != "Apple":
+            return normalized
 
     from_subject = canonicalize_known_service(clean_subject)
     if from_subject is not None:
@@ -118,14 +132,17 @@ def parse_apple_email(
     snippet = build_snippet(clean_subject, clean_body)
     msg_id = gmail_message_id.strip()
 
-    item_tuples: list[tuple[str, str, str]] = []
-    for match in _APPLE_ITEM_LINE_RE.finditer(clean_body):
-        raw_item = match.group(1)
-        if not SKIP_RECEIPT_ROW_RE.search(raw_item.strip()):
-            item_tuples.append((raw_item, match.group(2), match.group(0)))
+    segmented_for_items = _segment_apple_body(body) if body else clean_body
+    label_re = re.compile(r"(?:item|品項|項目|訂閱項目|subscription)\s*[:：]", re.IGNORECASE)
+    item_tuples, has_item_label, valid_labeled_names = extract_labeled_item_tuples(
+        segmented_for_items, label_re, _GARBAGE_APPLE_ITEM_RE
+    )
 
     if not item_tuples:
         item_tuples = _extract_table_item_candidates(body)
+
+    if has_item_label and not item_tuples and not valid_labeled_names:
+        return []
 
     if item_tuples:
         records: list[ParsedReceiptRecord] = []
@@ -165,7 +182,11 @@ def parse_apple_email(
         return []
 
     amount, currency = amount_currency
-    item_name = _infer_single_apple_item_name(clean_subject, clean_body)
+    item_name = (
+        _normalize_apple_item_name(valid_labeled_names[0])
+        if valid_labeled_names
+        else _infer_single_apple_item_name(clean_subject, clean_body)
+    )
     cycle = extract_cycle(combined, default="monthly")
     category = infer_category_by_service(item_name, "apple")
 

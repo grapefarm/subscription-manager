@@ -711,4 +711,106 @@ public class ReceiptWorkflowTests(TestWebApplicationFactory factory)
         Assert.Equal("影音", pending.Single(r => r.ItemName == "YouTube").Category);
         Assert.Equal("音樂", pending.Single(r => r.ItemName == "Spotify").Category);
     }
+
+    [Fact]
+    public async Task ConfirmReceipt_DifferentCurrency_CreatesSeparateSubscriptionAndExcludesNonTwdFromSummary()
+    {
+        var client = await CreateRegisteredClientAsync();
+
+        var createRes = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest(
+                "YouTube",
+                199.00m,
+                "TWD",
+                "monthly",
+                25,
+                null,
+                "影音",
+                3,
+                new DateOnly(2026, 12, 25),
+                null));
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+
+        var profile = await client.GetFromJsonAsync<AuthUserDto>("/api/auth/me");
+        Assert.NotNull(profile);
+
+        var usdReceiptId = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.ParsedReceipts.Add(new ParsedReceipt
+            {
+                Id = usdReceiptId,
+                UserId = profile.Id,
+                Provider = "youtube",
+                ItemName = "YouTube",
+                Amount = 13.99m,
+                Currency = "USD",
+                BillingDate = new DateOnly(2026, 12, 25),
+                GmailMessageId = $"msg-yt-usd-{Guid.NewGuid():N}",
+                RawSnippet = "YouTube Premium US$13.99",
+                Cycle = SubscriptionCycle.Monthly,
+                Category = "影音",
+                Status = ParsedReceiptStatus.Pending,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var pending = await client.GetFromJsonAsync<List<ParsedReceiptDto>>("/api/receipts?status=pending");
+        Assert.NotNull(pending);
+        var dto = Assert.Single(pending);
+        Assert.Null(dto.MatchedSubscriptionId);
+        Assert.Null(dto.MatchedExistingAmount);
+        Assert.Equal("TWD", dto.MatchedDifferentCurrency);
+
+        var confirmRes = await client.PostAsJsonAsync($"/api/receipts/{usdReceiptId}/confirm", new ConfirmReceiptRequest());
+        Assert.Equal(HttpStatusCode.OK, confirmRes.StatusCode);
+        var confirmed = await confirmRes.Content.ReadFromJsonAsync<ConfirmReceiptResponse>();
+        Assert.NotNull(confirmed);
+        Assert.False(confirmed.MergedWithExisting);
+        Assert.Equal("USD", confirmed.Subscription.Currency);
+        Assert.Equal(13.99m, confirmed.Subscription.Amount);
+
+        var subs = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(subs);
+        Assert.Equal(2, subs.Count);
+        Assert.Contains(subs, s => s.Name == "YouTube" && s.Currency == "TWD" && s.Amount == 199.00m);
+        Assert.Contains(subs, s => s.Name == "YouTube" && s.Currency == "USD" && s.Amount == 13.99m);
+
+        var summary = await client.GetFromJsonAsync<SubscriptionSummaryDto>("/api/subscriptions/summary");
+        Assert.NotNull(summary);
+        Assert.Equal(199.00m, summary.MonthlyTotal);
+    }
+
+    [Fact]
+    public async Task DismissReceipt_KeepsRowAsDismissed_AndUserIdForeignKeyUsesCascadeDelete()
+    {
+        var client = await CreateRegisteredClientAsync();
+        var profile = await client.GetFromJsonAsync<AuthUserDto>("/api/auth/me");
+        Assert.NotNull(profile);
+
+        var sampleRes = await client.PostAsync("/api/receipts/sample", null);
+        Assert.Equal(HttpStatusCode.Created, sampleRes.StatusCode);
+        var sample = await sampleRes.Content.ReadFromJsonAsync<ParsedReceiptDto>();
+        Assert.NotNull(sample);
+
+        var dismissRes = await client.PostAsync($"/api/receipts/{sample.Id}/dismiss", null);
+        Assert.Equal(HttpStatusCode.OK, dismissRes.StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+
+        var entity = await db.ParsedReceipts.FirstOrDefaultAsync(r => r.Id == sample.Id);
+        Assert.NotNull(entity);
+        Assert.Equal(ParsedReceiptStatus.Dismissed, entity.Status);
+
+        var entityType = db.Model.FindEntityType(typeof(ParsedReceipt));
+        Assert.NotNull(entityType);
+        var fk = entityType.GetForeignKeys().SingleOrDefault(f =>
+            f.Properties.Any(p => p.Name == nameof(ParsedReceipt.UserId)));
+        Assert.NotNull(fk);
+        Assert.Equal(DeleteBehavior.Cascade, fk.DeleteBehavior);
+    }
 }

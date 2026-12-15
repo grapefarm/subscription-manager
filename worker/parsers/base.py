@@ -192,25 +192,30 @@ def extract_html_table_rows(raw: str) -> list[str]:
 
 
 SKIP_RECEIPT_ROW_RE = re.compile(
-    r"(?:\b(?:subtotal|tax|vat|gst|sales\s+tax|shipping|amount\s+paid|payment|total|"
-    r"grand\s+total|discount|billing\s+date|next\s+billing\s+date|order)\b"
-    r"|小計|稅金|稅額|營業稅|實付金額|總計|總金額|合計|折扣|扣款日|下次扣款日|訂單|消費稅|消費税|税)",
+    r"^(?:"
+    r"(?:subtotal|total\s+tax|estimated\s+(?:tax|vat|gst)|sales\s+tax|tax|vat|gst|"
+    r"shipping(?:\s+&\s+handling)?|amount\s+paid|payment(?:\s+method)?|total|grand\s+total|discount|"
+    r"billing\s+date|next\s+billing\s+date|order(?:\s+(?:id|number|no\.?))?|"
+    r"小計|稅金|稅額|營業稅|實付金額|總計|總金額|合計|折扣|扣款日|下次扣款日|訂單(?:編號)?|消費稅|消費税|税込(?:合計)?|税)"
+    r"(?:\s*$|\s*\d+(?:\.\d+)?%|\s*\([^)]*\)|\s*[:：#].*|\s+(?:before\s+tax|due|paid|gpa\..*))"
+    r"|(?:payment\s+method|order\s+(?:number|id))\b.*"
+    r")$",
     re.IGNORECASE,
 )
 
 _KNOWN_SERVICE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bicloud\b", re.IGNORECASE), "iCloud+"),
-    (re.compile(r"\bapple\s+music\b", re.IGNORECASE), "Apple Music"),
-    (re.compile(r"\bapple\s+tv\b", re.IGNORECASE), "Apple TV"),
-    (re.compile(r"\bapple\s+one\b", re.IGNORECASE), "Apple One"),
-    (re.compile(r"\bapple\s+arcade\b", re.IGNORECASE), "Apple Arcade"),
-    (re.compile(r"\byoutube\s+tv\b", re.IGNORECASE), "YouTube TV"),
-    (re.compile(r"\byoutube\s+kids\b", re.IGNORECASE), "YouTube Kids"),
-    (re.compile(r"\byoutube\s+music\b", re.IGNORECASE), "YouTube Music"),
-    (re.compile(r"\byoutube\b(?!\s+(?:tv|kids|music))", re.IGNORECASE), "YouTube"),
+    (re.compile(r"\bapple[\s-]+music\b", re.IGNORECASE), "Apple Music"),
+    (re.compile(r"\bapple[\s-]+tv\b", re.IGNORECASE), "Apple TV"),
+    (re.compile(r"\bapple[\s-]+one\b", re.IGNORECASE), "Apple One"),
+    (re.compile(r"\bapple[\s-]+arcade\b", re.IGNORECASE), "Apple Arcade"),
+    (re.compile(r"\byoutube[\s-]+tv\b", re.IGNORECASE), "YouTube TV"),
+    (re.compile(r"\byoutube[\s-]+kids\b", re.IGNORECASE), "YouTube Kids"),
+    (re.compile(r"\byoutube[\s-]+music\b", re.IGNORECASE), "YouTube Music"),
+    (re.compile(r"\byoutube\b(?!\s*[-\s]\s*(?:tv|kids|music))", re.IGNORECASE), "YouTube"),
     (re.compile(r"\bspotify\b", re.IGNORECASE), "Spotify"),
     (re.compile(r"\bnetflix\b", re.IGNORECASE), "Netflix"),
-    (re.compile(r"\bgoogle\s+one\b", re.IGNORECASE), "Google One"),
+    (re.compile(r"\bgoogle[\s-]+one\b", re.IGNORECASE), "Google One"),
     (re.compile(r"\bchatgpt\b", re.IGNORECASE), "ChatGPT"),
 )
 
@@ -269,7 +274,10 @@ class ParsedReceiptRecord:
 
 
 _CURRENCY_TOKEN = (
+    r"(?:"
     r"(?:NT\$|TWD|US\$|USD|JPY|EUR|¥|￥|\$|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?"
+    r"|[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*(?:TWD|USD|JPY|EUR)\b"
+    r")"
 )
 _TOTAL_AMOUNT_RE = re.compile(
     rf"(?:grand\s+total|\btotal(?:\s+amount)?\b|\bamount\s+paid\b|\bbilled\b|總計|總金額|實付金額|合計|お支払い金額|請求金額)\s*[:：]?\s*({_CURRENCY_TOKEN})",
@@ -277,26 +285,57 @@ _TOTAL_AMOUNT_RE = re.compile(
 )
 
 _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("TWD", re.compile(r"(?:NT\$|TWD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
-    ("JPY", re.compile(r"(?:¥|￥|JPY)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
-    ("USD", re.compile(r"(?:US\$|USD|\$)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
-    ("EUR", re.compile(r"(?:€|EUR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
+    ("TWD", re.compile(r"(?:NT\$|TWD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
+    ("JPY", re.compile(r"(?:¥|￥|JPY)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
+    ("USD", re.compile(r"(?:US\$|USD|\$)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
+    ("EUR", re.compile(r"(?:€|EUR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
+)
+_TRAILING_CURRENCY_RE = re.compile(
+    r"(?<![\d/\-.])([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(TWD|USD|JPY|EUR)\b(?!\s*[-/]\d|\s*年)",
+    re.IGNORECASE,
+)
+_MONTH_BEFORE_YEAR_RE = re.compile(
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+    r"(?:\s+\d{1,2},?)?\s*$",
+    re.IGNORECASE,
 )
 
 
 def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
+    candidates: list[tuple[int, Decimal, str]] = []
+
     for currency, pattern in _CURRENCY_PATTERNS:
-        match = pattern.search(text)
-        if match:
+        for match in pattern.finditer(text):
             raw_number = match.group(1).replace(",", "")
             try:
                 value = Decimal(raw_number).quantize(Decimal("0.01"))
             except InvalidOperation:
                 continue
             if MIN_AMOUNT <= value <= MAX_AMOUNT:
-                return value, currency
-            return None
-    return None
+                candidates.append((match.start(), value, currency))
+                break
+
+    for trailing in _TRAILING_CURRENCY_RE.finditer(text):
+        raw_number = trailing.group(1).replace(",", "")
+        if re.fullmatch(r"(?:19|20)\d{2}", raw_number) and _MONTH_BEFORE_YEAR_RE.search(
+            text[: trailing.start()]
+        ):
+            continue
+        currency = trailing.group(2).upper()
+        try:
+            value = Decimal(raw_number).quantize(Decimal("0.01"))
+            if MIN_AMOUNT <= value <= MAX_AMOUNT:
+                candidates.append((trailing.start(), value, currency))
+                break
+        except InvalidOperation:
+            continue
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    _, best_value, best_currency = candidates[0]
+    return best_value, best_currency
 
 
 def extract_amount_and_currency(text: str) -> tuple[Decimal, str] | None:
@@ -464,7 +503,11 @@ def merge_same_item_records(
             continue
 
         details = (detail_lines_by_key or {}).get(key)
-        snippet = " | ".join(details)[:500] if details else first.raw_snippet
+        if details:
+            joined = " | ".join(details)
+            snippet = f"{joined[:997]}..." if len(joined) > 1000 else joined
+        else:
+            snippet = first.raw_snippet
         try:
             merged.append(
                 ParsedReceiptRecord(
@@ -484,3 +527,186 @@ def merge_same_item_records(
         except ValueError:
             continue
     return merged
+
+
+_LABELED_ITEM_BREAK_RE = re.compile(
+    rf"(?:\r?\n"
+    rf"|。"
+    rf"|，"
+    rf"|{_CURRENCY_TOKEN}"
+    rf"|\d{{4}}[-./]\d{{1,2}}[-./]\d{{1,2}}"
+    rf"|\d{{4}}\s*年\s*\d{{1,2}}\s*月\s*\d{{1,2}}\s*日"
+    rf"|\s+(?:total|subtotal|amount|price)(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|twd|usd|jpy|\d)|$)"
+    rf"|\s+(?:(?:sales|estimated|total)\s+)?(?:tax|vat|gst)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)))?(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|￥|€|twd|usd|jpy|eur|\d))"
+    rf"|(?:\s+|[,，。.;；\-]+)(?:稅額|營業稅|消費稅|消費税|稅金|稅|税|小計)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)|（[^）]*）))?(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|￥|€|twd|usd|jpy|eur|\d))"
+    rf"|\s+(?:總計|合計|金額|價格|料金|billing\s+date|扣款日)(?=\s*[:：]|\s|$))",
+    re.IGNORECASE,
+)
+
+_KNOWN_PLAN_STRIP_RE = re.compile(
+    r"(?:\s*(?:\d+\s*(?:gb|tb)|premium|standard|basic|family|duo|student|individual|"
+    r"plus|pro|plan|annual|yearly|monthly|quarterly|subscription|storage|super|"
+    r"(?:個人|家庭|雙人|學生|高級|標準|基本)?方案|年繳|年額|月繳|季繳))\s*$",
+    re.IGNORECASE,
+)
+
+_UNKNOWN_CYCLE_STORAGE_STRIP_RE = re.compile(
+    r"(?:\s*(?:with\s+)?(?:\d+\s*(?:gb|tb)(?:\s+storage)?|annual|yearly|monthly|quarterly|subscription|年繳|年額|月繳|季繳))\s*$",
+    re.IGNORECASE,
+)
+
+
+def truncate_labeled_item_text(text: str) -> str:
+    """Truncate labeled item text at the first sentence break, currency, date, or total label."""
+    stripped = text.strip()
+    if not stripped:
+        return ""
+    m = _LABELED_ITEM_BREAK_RE.search(stripped)
+    if m:
+        stripped = stripped[: m.start()]
+    return stripped.strip(" .:-:：,，")
+
+
+def normalize_labeled_item_name(raw_name: str, fallback: str) -> str:
+    """Canonicalize known services; for unknown labeled services keep plan words and strip only cycle/storage/trailing punct."""
+    no_parens = re.sub(r"\([^)]*\)|（[^）]*）", "", raw_name).strip()
+
+    known_candidate = no_parens
+    while True:
+        stripped = re.sub(r"[\s\-:：,，]+$", "", known_candidate)
+        stripped = _KNOWN_PLAN_STRIP_RE.sub("", stripped).strip()
+        stripped = re.sub(r"[\s\-:：,，]+$", "", stripped)
+        if stripped == known_candidate or not stripped:
+            break
+        known_candidate = stripped
+    canonical = canonicalize_known_service(known_candidate)
+    if canonical is not None:
+        return canonical
+
+    unknown_candidate = no_parens
+    while True:
+        stripped = re.sub(r"[\s\-:：,，.。]+$", "", unknown_candidate)
+        stripped = _UNKNOWN_CYCLE_STORAGE_STRIP_RE.sub("", stripped).strip()
+        stripped = re.sub(r"[\s\-:：,，.。]+$", "", stripped)
+        if stripped == unknown_candidate or not stripped:
+            break
+        unknown_candidate = stripped
+    return unknown_candidate[:120] or fallback
+
+
+_TAX_SUBTOTAL_COLON_SUFFIX_RE = re.compile(
+    r"(?:"
+    r"(?:\s+|[,，。.;；\-+(（]+)(?:(?:sales|estimated|total)\s+)?(?:tax|vat|gst)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)))?"
+    r"|(?:\s+|[,，。.;；\-+(（]+)subtotal(?:\s+before\s+tax)?"
+    r"|(?:\s*|[,，。.;；\-+(（]+)(?:稅額|營業稅|消費稅|消費税|稅金|小計)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)|（[^）]*）))?"
+    r"|(?:\s+|[,，。.;；\-+(（]+)(?:稅|税)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)|（[^）]*）))?"
+    r")\s*[:：]\s*$",
+    re.IGNORECASE,
+)
+
+_TAX_SUBTOTAL_BARE_SUFFIX_RE = re.compile(
+    r"(?:"
+    r"(?:\s+|[,，。.;；\-+(（]+)(?:(?:sales|estimated|total)\s+)?(?:tax|vat|gst)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)))?"
+    r"|(?:\s+|[,，。.;；\-+(（]+)subtotal(?:\s+before\s+tax)?"
+    r"|(?:\s*|[,，。.;；\-+(（]+)(?:稅額|營業稅|消費稅|消費税|稅金|小計)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)|（[^）]*）))?"
+    r"|(?:\s+|[,，。.;；\-+(（]+)(?:稅|税)(?:\s*(?:\d+(?:\.\d+)?%|\([^)]*\)|（[^）]*）))?"
+    r")\s*$",
+    re.IGNORECASE,
+)
+
+_INCL_TAX_BEFORE_RE = re.compile(r"\b(?:incl\.?|including|with)\s*$", re.IGNORECASE)
+_TRAILING_DATE_CLAUSE_RE = re.compile(
+    r"\s*(?:(?:next\s+)?billing\s+date|下次扣款日|扣款日|請求日|\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日).*$",
+    re.IGNORECASE,
+)
+
+
+def _match_tax_or_subtotal_suffix(prefix: str, *, allow_bare: bool) -> re.Match[str] | None:
+    m = _TAX_SUBTOTAL_COLON_SUFFIX_RE.search(prefix)
+    if m is None and allow_bare:
+        m = _TAX_SUBTOTAL_BARE_SUFFIX_RE.search(prefix)
+    if m is not None and _INCL_TAX_BEFORE_RE.search(prefix[: m.start()]):
+        return None
+    return m
+
+
+def extract_labeled_item_tuples(
+    segmented_text: str,
+    label_re: re.Pattern[str],
+    garbage_re: re.Pattern[str],
+) -> tuple[list[tuple[str, str, str]], bool, list[str]]:
+    """Extract (raw_item, amount_text, snippet_lines) and valid labeled names.
+
+    Only checks the label line itself or an immediately following line that starts
+    with a currency amount (skipping Tax/Total/footer lines so raw_snippet stays clean),
+    and returns valid_labeled_names computed under the exact same pre-truncation skip rules.
+    """
+    label_matches = list(label_re.finditer(segmented_text))
+    has_item_label = bool(label_matches)
+    email_has_total = bool(_TOTAL_AMOUNT_RE.search(segmented_text))
+    item_tuples: list[tuple[str, str, str]] = []
+    valid_labeled_names: list[str] = []
+
+    def _is_invalid_name(val: str) -> bool:
+        return (
+            not val
+            or bool(garbage_re.match(val))
+            or bool(SKIP_RECEIPT_ROW_RE.search(val))
+            or bool(re.match(rf"^(?:{_CURRENCY_TOKEN})", val, re.IGNORECASE))
+        )
+
+    for idx, lbl_match in enumerate(label_matches):
+        chunk_start = lbl_match.start()
+        chunk_end = label_matches[idx + 1].start() if idx + 1 < len(label_matches) else len(segmented_text)
+        lines = [ln.strip() for ln in segmented_text[chunk_start:chunk_end].splitlines() if ln.strip()]
+        if not lines:
+            continue
+
+        first_line = lines[0]
+        after_label_first = first_line[lbl_match.end() - chunk_start :].strip()
+        amt_matches = list(re.finditer(rf"({_CURRENCY_TOKEN})", after_label_first, re.IGNORECASE))
+
+        raw_before_amt = (
+            after_label_first[: amt_matches[0].start()]
+            if amt_matches
+            else _TRAILING_DATE_CLAUSE_RE.sub("", after_label_first)
+        )
+        raw_before_truncate = raw_before_amt.strip(" .:-:：,，")
+        if _is_invalid_name(raw_before_truncate):
+            continue
+
+        if amt_matches:
+            prefix_0 = after_label_first[: amt_matches[0].start()]
+            tax_suffix = _match_tax_or_subtotal_suffix(
+                prefix_0, allow_bare=(len(amt_matches) >= 2 or email_has_total)
+            )
+            if tax_suffix is not None:
+                raw_item = truncate_labeled_item_text(prefix_0[: tax_suffix.start()]).strip(" .:-:：,，+(（")
+                if _is_invalid_name(raw_item):
+                    continue
+                valid_labeled_names.append(raw_item)
+                total_m = _TOTAL_AMOUNT_RE.search(after_label_first)
+                if total_m is not None:
+                    item_tuples.append((raw_item, total_m.group(1), first_line))
+                else:
+                    for cand_m in amt_matches[1:]:
+                        if _match_tax_or_subtotal_suffix(after_label_first[: cand_m.start()], allow_bare=True) is None:
+                            item_tuples.append((raw_item, cand_m.group(1), first_line))
+                            break
+            else:
+                raw_item = truncate_labeled_item_text(prefix_0)
+                if _is_invalid_name(raw_item):
+                    continue
+                valid_labeled_names.append(raw_item)
+                item_tuples.append((raw_item, amt_matches[0].group(1), first_line))
+        else:
+            raw_item = truncate_labeled_item_text(after_label_first)
+            if _is_invalid_name(raw_item):
+                continue
+            valid_labeled_names.append(raw_item)
+            if len(lines) >= 2 and not SKIP_RECEIPT_ROW_RE.search(lines[1]):
+                next_amt = re.match(rf"^\s*({_CURRENCY_TOKEN})", lines[1], re.IGNORECASE)
+                if next_amt:
+                    item_tuples.append((raw_item, next_amt.group(1), f"{first_line} {lines[1]}"))
+
+    return item_tuples, has_item_label, valid_labeled_names

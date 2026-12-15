@@ -15,7 +15,8 @@ public sealed record ParsedReceiptDto(
     string Status,
     DateTimeOffset CreatedAt,
     Guid? MatchedSubscriptionId = null,
-    decimal? MatchedExistingAmount = null);
+    decimal? MatchedExistingAmount = null,
+    string? MatchedDifferentCurrency = null);
 
 public sealed record ConfirmReceiptRequest(
     string? Category = null,

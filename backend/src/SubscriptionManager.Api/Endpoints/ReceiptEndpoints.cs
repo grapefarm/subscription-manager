@@ -57,14 +57,27 @@ public static class ReceiptEndpoints
                 .Where(s => s.UserId == userId && !s.IsDeleted && s.Status == SubscriptionStatus.Active)
                 .ToListAsync(ct);
 
+            var activeByNameAndCurrency = activeSubs
+                .GroupBy(s => (
+                    Name: NormalizeSubscriptionName(s.Name),
+                    Currency: s.Currency.Trim().ToUpperInvariant()))
+                .ToDictionary(g => g.Key, g => g.First());
+
             var activeByName = activeSubs
                 .GroupBy(s => NormalizeSubscriptionName(s.Name))
                 .ToDictionary(g => g.Key, g => g.First());
 
             var dtos = receipts.Select(r =>
             {
-                activeByName.TryGetValue(NormalizeSubscriptionName(r.ItemName), out var matched);
-                return ToDto(r, matched?.Id, matched?.Amount);
+                var normalizedName = NormalizeSubscriptionName(r.ItemName);
+                var normalizedCur = r.Currency.Trim().ToUpperInvariant();
+                if (activeByNameAndCurrency.TryGetValue((normalizedName, normalizedCur), out var matched))
+                {
+                    return ToDto(r, matched.Id, matched.Amount, null);
+                }
+
+                activeByName.TryGetValue(normalizedName, out var diffCurrencySub);
+                return ToDto(r, null, null, diffCurrencySub?.Currency);
             }).ToList();
 
             return Results.Ok(dtos);
@@ -314,7 +327,9 @@ public static class ReceiptEndpoints
             .ToListAsync(ct);
 
         var existing = activeSubs
-            .FirstOrDefault(s => NormalizeSubscriptionName(s.Name) == normalizedTarget);
+            .FirstOrDefault(s =>
+                NormalizeSubscriptionName(s.Name) == normalizedTarget
+                && string.Equals(s.Currency.Trim(), normalizedCurrency, StringComparison.OrdinalIgnoreCase));
 
         Subscription subscription;
         var merged = false;
@@ -462,7 +477,8 @@ public static class ReceiptEndpoints
     private static ParsedReceiptDto ToDto(
         ParsedReceipt r,
         Guid? matchedSubscriptionId = null,
-        decimal? matchedExistingAmount = null) =>
+        decimal? matchedExistingAmount = null,
+        string? matchedDifferentCurrency = null) =>
         new(
             r.Id,
             r.Provider,
@@ -478,5 +494,6 @@ public static class ReceiptEndpoints
             r.Status.ToString().ToLowerInvariant(),
             r.CreatedAt,
             matchedSubscriptionId,
-            matchedExistingAmount);
+            matchedExistingAmount,
+            matchedDifferentCurrency);
 }

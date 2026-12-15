@@ -22,6 +22,7 @@ export interface ParsedReceipt {
   createdAt: string;
   matchedSubscriptionId?: string | null;
   matchedExistingAmount?: number | null;
+  matchedDifferentCurrency?: string | null;
 }
 
 export interface ConfirmReceiptOptions {

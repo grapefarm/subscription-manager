@@ -58,7 +58,7 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
             entity.Property(r => r.BillingDate).HasColumnName("billing_date");
             entity.Property(r => r.NextBillingDate).HasColumnName("next_billing_date");
             entity.Property(r => r.GmailMessageId).HasColumnName("gmail_message_id").HasMaxLength(128).IsRequired();
-            entity.Property(r => r.RawSnippet).HasColumnName("raw_snippet").HasMaxLength(500).IsRequired();
+            entity.Property(r => r.RawSnippet).HasColumnName("raw_snippet").HasMaxLength(1000).IsRequired();
             entity.Property(r => r.Cycle)
                 .HasColumnName("cycle")
                 .HasConversion(
@@ -77,6 +77,10 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
             entity.Property(r => r.CreatedAt).HasColumnName("created_at");
             entity.HasIndex(r => new { r.UserId, r.Status });
             entity.HasIndex(r => new { r.UserId, r.GmailMessageId, r.ItemName }).IsUnique();
+            entity.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(r => r.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         builder.Entity<ReminderLog>(entity =>
