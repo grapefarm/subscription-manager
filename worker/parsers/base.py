@@ -291,7 +291,13 @@ _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("EUR", re.compile(r"(?:€|EUR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
 )
 _TRAILING_CURRENCY_RE = re.compile(
-    r"(?<![\d/\-])([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(TWD|USD|JPY|EUR)\b(?!\s*[-/]\d|\s*年)",
+    r"(?<![\d/\-.])([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(TWD|USD|JPY|EUR)\b(?!\s*[-/]\d|\s*年)",
+    re.IGNORECASE,
+)
+_MONTH_BEFORE_YEAR_RE = re.compile(
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"(?:\s+\d{1,2},?)?\s*$",
     re.IGNORECASE,
 )
 
@@ -300,8 +306,7 @@ def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
     candidates: list[tuple[int, Decimal, str]] = []
 
     for currency, pattern in _CURRENCY_PATTERNS:
-        match = pattern.search(text)
-        if match:
+        for match in pattern.finditer(text):
             raw_number = match.group(1).replace(",", "")
             try:
                 value = Decimal(raw_number).quantize(Decimal("0.01"))
@@ -309,17 +314,22 @@ def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
                 continue
             if MIN_AMOUNT <= value <= MAX_AMOUNT:
                 candidates.append((match.start(), value, currency))
+                break
 
-    trailing = _TRAILING_CURRENCY_RE.search(text)
-    if trailing:
+    for trailing in _TRAILING_CURRENCY_RE.finditer(text):
         raw_number = trailing.group(1).replace(",", "")
+        if re.fullmatch(r"(?:19|20)\d{2}", raw_number) and _MONTH_BEFORE_YEAR_RE.search(
+            text[: trailing.start()]
+        ):
+            continue
         currency = trailing.group(2).upper()
         try:
             value = Decimal(raw_number).quantize(Decimal("0.01"))
             if MIN_AMOUNT <= value <= MAX_AMOUNT:
                 candidates.append((trailing.start(), value, currency))
+                break
         except InvalidOperation:
-            pass
+            continue
 
     if not candidates:
         return None

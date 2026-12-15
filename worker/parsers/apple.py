@@ -145,12 +145,20 @@ def parse_apple_email(
     msg_id = gmail_message_id.strip()
 
     segmented_for_items = _segment_apple_body(body) if body else clean_body
-    has_item_label = bool(
-        re.search(r"(?:item|品項|項目|訂閱項目|subscription)\s*[:：]", segmented_for_items, re.IGNORECASE)
-    )
+    label_re = re.compile(r"(?:item|品項|項目|訂閱項目|subscription)\s*[:：]", re.IGNORECASE)
+    label_matches = list(label_re.finditer(segmented_for_items))
+    has_item_label = bool(label_matches)
     item_tuples: list[tuple[str, str, str]] = []
-    for match in _APPLE_ITEM_LINE_RE.finditer(segmented_for_items):
-        raw_item = match.group(1).strip()
+
+    for idx, lbl_match in enumerate(label_matches):
+        chunk_start = lbl_match.start()
+        chunk_end = label_matches[idx + 1].start() if idx + 1 < len(label_matches) else len(segmented_for_items)
+        raw_chunk = segmented_for_items[chunk_start:chunk_end].split("\n", 1)[0].strip()
+        after_label = raw_chunk[lbl_match.end() - chunk_start :].strip()
+        amt_match = re.search(rf"({_CURRENCY_TOKEN})", after_label, re.IGNORECASE)
+        if not amt_match:
+            continue
+        raw_item = after_label[: amt_match.start()].strip(" .:-")
         if (
             not raw_item
             or _GARBAGE_APPLE_ITEM_RE.match(raw_item)
@@ -158,13 +166,7 @@ def parse_apple_email(
             or re.match(rf"^(?:{_CURRENCY_TOKEN})", raw_item, re.IGNORECASE)
         ):
             continue
-        full_line_match = re.search(
-            r"^(.*?)(?=\s+(?:item|品項|項目|訂閱項目|subscription)\s*[:：]|\r?\n|$)",
-            segmented_for_items[match.start():],
-            re.IGNORECASE,
-        )
-        full_line = full_line_match.group(1).strip() if full_line_match else match.group(0)
-        item_tuples.append((raw_item, match.group(2), full_line))
+        item_tuples.append((raw_item, amt_match.group(1), raw_chunk))
 
     if not item_tuples:
         item_tuples = _extract_table_item_candidates(body)

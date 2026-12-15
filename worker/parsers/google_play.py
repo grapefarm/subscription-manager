@@ -87,9 +87,17 @@ _PROMO_CLAUSE_RE = re.compile(
     re.IGNORECASE,
 )
 _BOILERPLATE_UNKNOWN_RE = re.compile(
-    r"(?:thank(?:s)?\s+you|your\s+subscription|has\s+renewed|\brenew(?:al|ed)?\b|\bpayment(?:\s+received)?\b|"
-    r"\bpurchase\b|\bsubscribing\b|your\s+google\s+play|google\s+play(?:\s+order|\s+receipt)?|"
-    r"\border(?:\s+receipt)?\b|\breceipt\b|\binvoice\b|感謝|您的|已續訂|續訂|付款|收據|訂單|領収書)",
+    r"^(?:"
+    r"thank(?:s)?\s+you(?:\s|$)"
+    r"|your\s+(?:google\s+play\s+)?(?:subscription|purchase|order|payment)(?:\s|$)"
+    r"|payment\s+(?:received|confirmed|successful)(?:\s|$)"
+    r"|subscription\s+(?:renewal|renewed|confirmed)(?:\s|$)"
+    r"|your\s+google\s+play\s+order(?:\s+receipt)?$"
+    r"|google\s+play(?:\s+order|\s+receipt)?$"
+    r"|order(?:\s+receipt)?$"
+    r"|receipt$|invoice$"
+    r"|感謝您|您的訂閱|已續訂|收據$|訂單$|領収書$"
+    r")",
     re.IGNORECASE,
 )
 _PURE_MODIFIER_RE = re.compile(
@@ -202,6 +210,12 @@ def _find_service_before_amount_in_segmented(segmented: str) -> tuple[str | None
     return None, last_no_parens
 
 
+_DATE_OR_LABEL_CANDIDATE_RE = re.compile(
+    r"(?:\d{4}[-/年.]\d|^(?:billing|next|date|扣款|下次)\b)",
+    re.IGNORECASE,
+)
+
+
 def _clean_unknown_candidate(raw_candidate: str | None) -> str | None:
     if not raw_candidate:
         return None
@@ -212,6 +226,8 @@ def _clean_unknown_candidate(raw_candidate: str | None) -> str | None:
         or _GARBAGE_ITEM_RE.match(cleaned)
         or _BOILERPLATE_UNKNOWN_RE.search(cleaned)
         or _PURE_MODIFIER_RE.match(cleaned)
+        or _DATE_OR_LABEL_CANDIDATE_RE.search(cleaned)
+        or SKIP_RECEIPT_ROW_RE.search(cleaned)
         or re.match(rf"^(?:{_CURRENCY_TOKEN})", cleaned, re.IGNORECASE)
     ):
         return None
@@ -219,8 +235,10 @@ def _clean_unknown_candidate(raw_candidate: str | None) -> str | None:
     if (
         _BOILERPLATE_UNKNOWN_RE.search(normalized)
         or _PURE_MODIFIER_RE.match(normalized)
+        or _DATE_OR_LABEL_CANDIDATE_RE.search(normalized)
+        or SKIP_RECEIPT_ROW_RE.search(normalized)
         or normalized == "Google Play"
-        or len(normalized.split()) > 3
+        or len(normalized.split()) > 6
         or re.match(rf"^(?:{_CURRENCY_TOKEN})", normalized, re.IGNORECASE)
     ):
         return None
@@ -276,18 +294,22 @@ def _infer_item_name_from_text(clean_subject: str, clean_body: str, raw_body: st
     if unknown_candidate is not None:
         return unknown_candidate
 
-    # Fallback 2: general service presence in body (body ads never decide TV / Kids / Music)
+    # Fallback 2: earliest general service presence in body (body ads never decide TV / Kids / Music)
     combined = f"{clean_subject}\n{clean_body}".lower()
-    if "youtube" in combined:
-        return "YouTube"
-    if "netflix" in combined:
-        return "Netflix"
-    if "spotify" in combined:
-        return "Spotify"
-    if "google one" in combined:
-        return "Google One"
-    if "chatgpt" in combined:
-        return "ChatGPT"
+    fallback_hits: list[tuple[int, str]] = []
+    for needle, label in (
+        ("youtube", "YouTube"),
+        ("netflix", "Netflix"),
+        ("spotify", "Spotify"),
+        ("google one", "Google One"),
+        ("chatgpt", "ChatGPT"),
+    ):
+        pos = combined.find(needle)
+        if pos != -1:
+            fallback_hits.append((pos, label))
+    if fallback_hits:
+        fallback_hits.sort(key=lambda item: item[0])
+        return fallback_hits[0][1]
     return "Google Play"
 
 
@@ -337,12 +359,20 @@ def parse_google_play_email(
     msg_id = gmail_message_id.strip()
 
     segmented_for_items = _segment_body_preserving_blocks(body, break_on_span=False) if body else clean_body
-    has_item_label = bool(
-        re.search(r"(?:item|品項|項目|商品|subscription|訂閱)\s*[:：]", segmented_for_items, re.IGNORECASE)
-    )
+    label_re = re.compile(r"(?:item|品項|項目|商品|subscription|訂閱)\s*[:：]", re.IGNORECASE)
+    label_matches = list(label_re.finditer(segmented_for_items))
+    has_item_label = bool(label_matches)
     item_tuples: list[tuple[str, str, str]] = []
-    for match in _LINE_ITEM_RE.finditer(segmented_for_items):
-        raw_item = match.group(1).strip()
+
+    for idx, lbl_match in enumerate(label_matches):
+        chunk_start = lbl_match.start()
+        chunk_end = label_matches[idx + 1].start() if idx + 1 < len(label_matches) else len(segmented_for_items)
+        raw_chunk = segmented_for_items[chunk_start:chunk_end].split("\n", 1)[0].strip()
+        after_label = raw_chunk[lbl_match.end() - chunk_start :].strip()
+        amt_match = re.search(rf"({_CURRENCY_TOKEN})", after_label, re.IGNORECASE)
+        if not amt_match:
+            continue
+        raw_item = after_label[: amt_match.start()].strip(" .:-")
         if (
             not raw_item
             or _GARBAGE_ITEM_RE.match(raw_item)
@@ -350,13 +380,7 @@ def parse_google_play_email(
             or re.match(rf"^(?:{_CURRENCY_TOKEN})", raw_item, re.IGNORECASE)
         ):
             continue
-        full_line_match = re.search(
-            r"^(.*?)(?=\s+(?:item|品項|項目|商品|subscription|訂閱)\s*[:：]|\r?\n|$)",
-            segmented_for_items[match.start():],
-            re.IGNORECASE,
-        )
-        full_line = full_line_match.group(1).strip() if full_line_match else match.group(0)
-        item_tuples.append((raw_item, match.group(2), full_line))
+        item_tuples.append((raw_item, amt_match.group(1), raw_chunk))
 
     if not item_tuples:
         item_tuples = _extract_table_item_candidates(body)
