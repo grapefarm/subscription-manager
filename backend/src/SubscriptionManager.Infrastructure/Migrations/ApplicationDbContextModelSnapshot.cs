@@ -213,8 +213,8 @@ namespace SubscriptionManager.Infrastructure.Migrations
 
                     b.Property<string>("RawSnippet")
                         .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
                         .HasColumnName("raw_snippet");
 
                     b.Property<string>("Status")
@@ -499,6 +499,15 @@ namespace SubscriptionManager.Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserToken<System.Guid>", b =>
+                {
+                    b.HasOne("SubscriptionManager.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SubscriptionManager.Core.Entities.ParsedReceipt", b =>
                 {
                     b.HasOne("SubscriptionManager.Infrastructure.Identity.ApplicationUser", null)
                         .WithMany()

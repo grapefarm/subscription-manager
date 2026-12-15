@@ -87,16 +87,19 @@ public static class SubscriptionCalculator
         return ClampDate(asOfDate.Year + 1, month, billingDay);
     }
 
+    private static bool IsTwd(Subscription s) =>
+        string.Equals(s.Currency?.Trim(), "TWD", StringComparison.OrdinalIgnoreCase);
+
     public static decimal CalculateMonthlyTotal(IEnumerable<Subscription> subscriptions) =>
         subscriptions
-            .Where(s => !s.IsDeleted && s.Status == SubscriptionStatus.Active)
+            .Where(s => !s.IsDeleted && s.Status == SubscriptionStatus.Active && IsTwd(s))
             .Sum(s => ToMonthlyEquivalent(s.Amount, s.Cycle));
 
     public static IReadOnlyList<(string Category, decimal MonthlyAverage, decimal Percentage)> CalculateCategoryTotals(
         IEnumerable<Subscription> subscriptions)
     {
         var active = subscriptions
-            .Where(s => !s.IsDeleted && s.Status == SubscriptionStatus.Active)
+            .Where(s => !s.IsDeleted && s.Status == SubscriptionStatus.Active && IsTwd(s))
             .ToList();
 
         var total = active.Sum(s => ToMonthlyEquivalent(s.Amount, s.Cycle));
@@ -121,7 +124,7 @@ public static class SubscriptionCalculator
         DateOnly today)
     {
         var active = subscriptions
-            .Where(s => !s.IsDeleted && s.Status == SubscriptionStatus.Active)
+            .Where(s => !s.IsDeleted && s.Status == SubscriptionStatus.Active && IsTwd(s))
             .ToList();
 
         if (active.Count == 0)
