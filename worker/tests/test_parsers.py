@@ -471,7 +471,7 @@ def test_parse_google_play_and_cross_provider_dedup() -> None:
     assert gp[0].amount == Decimal("199.00")
     assert gp[0].category == "影音"
 
-    same_provider_deduped = process_messages(
+    different_emails_same_provider = process_messages(
         [
             {
                 "sender": "Google Play <googleplay-noreply@google.com>",
@@ -487,7 +487,25 @@ def test_parse_google_play_and_cross_provider_dedup() -> None:
             },
         ]
     )
-    assert len(same_provider_deduped) == 1
+    assert len(different_emails_same_provider) == 2
+
+    same_email_deduped = process_messages(
+        [
+            {
+                "sender": "Google Play <googleplay-noreply@google.com>",
+                "subject": "Your Google Play Order Receipt",
+                "body": "Order GPA.1. Item: YouTube Premium NT$199. Billing date: 2026-12-15.",
+                "gmail_message_id": "msg-gp-same-1",
+            },
+            {
+                "sender": "Google Play <googleplay-noreply@google.com>",
+                "subject": "Your Google Play Order Receipt",
+                "body": "Order GPA.1. Item: YouTube Premium NT$199. Billing date: 2026-12-15.",
+                "gmail_message_id": "msg-gp-same-1",
+            },
+        ]
+    )
+    assert len(same_email_deduped) == 1
 
     cross_provider_kept = process_messages(
         [
@@ -1093,6 +1111,102 @@ def test_pr10a_round14_deferred_boundary_cases() -> None:
     assert merged_long[0].raw_snippet.endswith("...")
 
 
+def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amount() -> None:
+    # 3. Unknown services are not hijacked by body ads
+    unknown_cases = [
+        ("Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
+        ("Thanks for trying YouTube! Billing date: 2026-12-16. Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
+        ("Try Spotify Premium. Billing date: 2026-12-16. Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
+        # 4. Trailing punctuation stripped after plan removal
+        ("Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
+        ("Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
+    ]
+    for body, expected_name, msg_id in unknown_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1, f"Failed for {msg_id}"
+        assert records[0].item_name == expected_name
+
+    # 5. Tax/payment/order rows skipped while "Sales Tax Helper" is kept
+    tax_html = """
+    <html><body><table>
+      <tr><td>Sales Tax Helper</td><td>NT$199</td></tr>
+      <tr><td>Sales Tax 5%</td><td>NT$10</td></tr>
+      <tr><td>Tax 5%</td><td>NT$10</td></tr>
+      <tr><td>營業稅 5%</td><td>NT$10</td></tr>
+      <tr><td>VAT 10%</td><td>NT$10</td></tr>
+      <tr><td>Total tax</td><td>NT$10</td></tr>
+      <tr><td>税込合計</td><td>NT$10</td></tr>
+      <tr><td>Subtotal before tax</td><td>NT$199</td></tr>
+      <tr><td>Payment method: Visa</td><td>NT$199</td></tr>
+      <tr><td>Order number GPA.1</td><td>NT$199</td></tr>
+    </table><p>Billing date: 2026-12-16</p></body></html>
+    """
+    tax_records = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=tax_html,
+        gmail_message_id="msg-tax-rows-and-helper",
+    )
+    assert len(tax_records) == 1
+    assert tax_records[0].item_name == "Sales Tax Helper"
+
+    # 6. Descriptive parenthetical text must not override YouTube
+    for body, msg_id in [
+        ("YouTube Premium (includes YouTube Music) NT$199. Billing date: 2026-12-16.", "msg-p-desc-1"),
+        ("YouTube Premium Family (Kids profiles supported) NT$479. Billing date: 2026-12-16.", "msg-p-desc-2"),
+        ("YouTube Premium (YouTube TV bundle) NT$199. Billing date: 2026-12-16.", "msg-p-desc-3"),
+    ]:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1
+        assert recs[0].item_name == "YouTube"
+
+    # 7. Merged raw_snippet keeps full original item line including date
+    merged_dated = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=(
+            "Item: iCloud+ 50GB NT$30 2026-12-10\n"
+            "Item: iCloud+ 200GB NT$90 2026-12-10"
+        ),
+        gmail_message_id="msg-apple-dated-lines",
+    )
+    assert len(merged_dated) == 1
+    assert merged_dated[0].amount == Decimal("120.00")
+    assert "2026-12-10" in merged_dated[0].raw_snippet
+    assert "50GB" in merged_dated[0].raw_snippet
+    assert "200GB" in merged_dated[0].raw_snippet
+
+    # 8. "390 TWD 2026-12-15" parses 390.00, NOT 2026.00
+    nf_trailing_twd = parse_email_by_sender(
+        sender="Netflix <info@account.netflix.com>",
+        subject="Your Netflix receipt",
+        body="Netflix Standard 390 TWD 2026-12-15",
+        gmail_message_id="msg-nf-390-twd-date",
+    )
+    assert len(nf_trailing_twd) == 1
+    assert nf_trailing_twd[0].amount == Decimal("390.00")
+    assert nf_trailing_twd[0].currency == "TWD"
+
+    # Nice-to-have: "Item: NT$199" must never use amount as item_name
+    amt_only_item = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body="Billing date: 2026-12-16. Item: NT$199",
+        gmail_message_id="msg-apple-amt-only-item",
+    )
+    assert amt_only_item == []
+
+
 def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> None:
     parens_only = parse_email_by_sender(
         sender="Google Play <googleplay-noreply@google.com>",
@@ -1229,6 +1343,102 @@ def test_pr10a_round14_deferred_boundary_cases() -> None:
     assert merged_long[0].amount == Decimal("120.00")
     assert len(merged_long[0].raw_snippet) == 1000
     assert merged_long[0].raw_snippet.endswith("...")
+
+
+def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amount() -> None:
+    # 3. Unknown services are not hijacked by body ads
+    unknown_cases = [
+        ("Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
+        ("Thanks for trying YouTube! Billing date: 2026-12-16. Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
+        ("Try Spotify Premium. Billing date: 2026-12-16. Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
+        # 4. Trailing punctuation stripped after plan removal
+        ("Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
+        ("Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
+    ]
+    for body, expected_name, msg_id in unknown_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1, f"Failed for {msg_id}"
+        assert records[0].item_name == expected_name
+
+    # 5. Tax/payment/order rows skipped while "Sales Tax Helper" is kept
+    tax_html = """
+    <html><body><table>
+      <tr><td>Sales Tax Helper</td><td>NT$199</td></tr>
+      <tr><td>Sales Tax 5%</td><td>NT$10</td></tr>
+      <tr><td>Tax 5%</td><td>NT$10</td></tr>
+      <tr><td>營業稅 5%</td><td>NT$10</td></tr>
+      <tr><td>VAT 10%</td><td>NT$10</td></tr>
+      <tr><td>Total tax</td><td>NT$10</td></tr>
+      <tr><td>税込合計</td><td>NT$10</td></tr>
+      <tr><td>Subtotal before tax</td><td>NT$199</td></tr>
+      <tr><td>Payment method: Visa</td><td>NT$199</td></tr>
+      <tr><td>Order number GPA.1</td><td>NT$199</td></tr>
+    </table><p>Billing date: 2026-12-16</p></body></html>
+    """
+    tax_records = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=tax_html,
+        gmail_message_id="msg-tax-rows-and-helper",
+    )
+    assert len(tax_records) == 1
+    assert tax_records[0].item_name == "Sales Tax Helper"
+
+    # 6. Descriptive parenthetical text must not override YouTube
+    for body, msg_id in [
+        ("YouTube Premium (includes YouTube Music) NT$199. Billing date: 2026-12-16.", "msg-p-desc-1"),
+        ("YouTube Premium Family (Kids profiles supported) NT$479. Billing date: 2026-12-16.", "msg-p-desc-2"),
+        ("YouTube Premium (YouTube TV bundle) NT$199. Billing date: 2026-12-16.", "msg-p-desc-3"),
+    ]:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1
+        assert recs[0].item_name == "YouTube"
+
+    # 7. Merged raw_snippet keeps full original item line including date
+    merged_dated = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=(
+            "Item: iCloud+ 50GB NT$30 2026-12-10\n"
+            "Item: iCloud+ 200GB NT$90 2026-12-10"
+        ),
+        gmail_message_id="msg-apple-dated-lines",
+    )
+    assert len(merged_dated) == 1
+    assert merged_dated[0].amount == Decimal("120.00")
+    assert "2026-12-10" in merged_dated[0].raw_snippet
+    assert "50GB" in merged_dated[0].raw_snippet
+    assert "200GB" in merged_dated[0].raw_snippet
+
+    # 8. "390 TWD 2026-12-15" parses 390.00, NOT 2026.00
+    nf_trailing_twd = parse_email_by_sender(
+        sender="Netflix <info@account.netflix.com>",
+        subject="Your Netflix receipt",
+        body="Netflix Standard 390 TWD 2026-12-15",
+        gmail_message_id="msg-nf-390-twd-date",
+    )
+    assert len(nf_trailing_twd) == 1
+    assert nf_trailing_twd[0].amount == Decimal("390.00")
+    assert nf_trailing_twd[0].currency == "TWD"
+
+    # Nice-to-have: "Item: NT$199" must never use amount as item_name
+    amt_only_item = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body="Billing date: 2026-12-16. Item: NT$199",
+        gmail_message_id="msg-apple-amt-only-item",
+    )
+    assert amt_only_item == []
 
 
 def test_google_play_unlabeled_skips_amount_labels_and_splits_colon_dash_question_ads() -> None:
@@ -1344,6 +1554,102 @@ def test_pr10a_round14_deferred_boundary_cases() -> None:
     assert merged_long[0].raw_snippet.endswith("...")
 
 
+def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amount() -> None:
+    # 3. Unknown services are not hijacked by body ads
+    unknown_cases = [
+        ("Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
+        ("Thanks for trying YouTube! Billing date: 2026-12-16. Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
+        ("Try Spotify Premium. Billing date: 2026-12-16. Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
+        # 4. Trailing punctuation stripped after plan removal
+        ("Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
+        ("Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
+    ]
+    for body, expected_name, msg_id in unknown_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1, f"Failed for {msg_id}"
+        assert records[0].item_name == expected_name
+
+    # 5. Tax/payment/order rows skipped while "Sales Tax Helper" is kept
+    tax_html = """
+    <html><body><table>
+      <tr><td>Sales Tax Helper</td><td>NT$199</td></tr>
+      <tr><td>Sales Tax 5%</td><td>NT$10</td></tr>
+      <tr><td>Tax 5%</td><td>NT$10</td></tr>
+      <tr><td>營業稅 5%</td><td>NT$10</td></tr>
+      <tr><td>VAT 10%</td><td>NT$10</td></tr>
+      <tr><td>Total tax</td><td>NT$10</td></tr>
+      <tr><td>税込合計</td><td>NT$10</td></tr>
+      <tr><td>Subtotal before tax</td><td>NT$199</td></tr>
+      <tr><td>Payment method: Visa</td><td>NT$199</td></tr>
+      <tr><td>Order number GPA.1</td><td>NT$199</td></tr>
+    </table><p>Billing date: 2026-12-16</p></body></html>
+    """
+    tax_records = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=tax_html,
+        gmail_message_id="msg-tax-rows-and-helper",
+    )
+    assert len(tax_records) == 1
+    assert tax_records[0].item_name == "Sales Tax Helper"
+
+    # 6. Descriptive parenthetical text must not override YouTube
+    for body, msg_id in [
+        ("YouTube Premium (includes YouTube Music) NT$199. Billing date: 2026-12-16.", "msg-p-desc-1"),
+        ("YouTube Premium Family (Kids profiles supported) NT$479. Billing date: 2026-12-16.", "msg-p-desc-2"),
+        ("YouTube Premium (YouTube TV bundle) NT$199. Billing date: 2026-12-16.", "msg-p-desc-3"),
+    ]:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1
+        assert recs[0].item_name == "YouTube"
+
+    # 7. Merged raw_snippet keeps full original item line including date
+    merged_dated = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=(
+            "Item: iCloud+ 50GB NT$30 2026-12-10\n"
+            "Item: iCloud+ 200GB NT$90 2026-12-10"
+        ),
+        gmail_message_id="msg-apple-dated-lines",
+    )
+    assert len(merged_dated) == 1
+    assert merged_dated[0].amount == Decimal("120.00")
+    assert "2026-12-10" in merged_dated[0].raw_snippet
+    assert "50GB" in merged_dated[0].raw_snippet
+    assert "200GB" in merged_dated[0].raw_snippet
+
+    # 8. "390 TWD 2026-12-15" parses 390.00, NOT 2026.00
+    nf_trailing_twd = parse_email_by_sender(
+        sender="Netflix <info@account.netflix.com>",
+        subject="Your Netflix receipt",
+        body="Netflix Standard 390 TWD 2026-12-15",
+        gmail_message_id="msg-nf-390-twd-date",
+    )
+    assert len(nf_trailing_twd) == 1
+    assert nf_trailing_twd[0].amount == Decimal("390.00")
+    assert nf_trailing_twd[0].currency == "TWD"
+
+    # Nice-to-have: "Item: NT$199" must never use amount as item_name
+    amt_only_item = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body="Billing date: 2026-12-16. Item: NT$199",
+        gmail_message_id="msg-apple-amt-only-item",
+    )
+    assert amt_only_item == []
+
+
 def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> None:
     parens_only = parse_email_by_sender(
         sender="Google Play <googleplay-noreply@google.com>",
@@ -1480,6 +1786,102 @@ def test_pr10a_round14_deferred_boundary_cases() -> None:
     assert merged_long[0].amount == Decimal("120.00")
     assert len(merged_long[0].raw_snippet) == 1000
     assert merged_long[0].raw_snippet.endswith("...")
+
+
+def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amount() -> None:
+    # 3. Unknown services are not hijacked by body ads
+    unknown_cases = [
+        ("Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
+        ("Thanks for trying YouTube! Billing date: 2026-12-16. Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
+        ("Try Spotify Premium. Billing date: 2026-12-16. Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
+        # 4. Trailing punctuation stripped after plan removal
+        ("Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
+        ("Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
+    ]
+    for body, expected_name, msg_id in unknown_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1, f"Failed for {msg_id}"
+        assert records[0].item_name == expected_name
+
+    # 5. Tax/payment/order rows skipped while "Sales Tax Helper" is kept
+    tax_html = """
+    <html><body><table>
+      <tr><td>Sales Tax Helper</td><td>NT$199</td></tr>
+      <tr><td>Sales Tax 5%</td><td>NT$10</td></tr>
+      <tr><td>Tax 5%</td><td>NT$10</td></tr>
+      <tr><td>營業稅 5%</td><td>NT$10</td></tr>
+      <tr><td>VAT 10%</td><td>NT$10</td></tr>
+      <tr><td>Total tax</td><td>NT$10</td></tr>
+      <tr><td>税込合計</td><td>NT$10</td></tr>
+      <tr><td>Subtotal before tax</td><td>NT$199</td></tr>
+      <tr><td>Payment method: Visa</td><td>NT$199</td></tr>
+      <tr><td>Order number GPA.1</td><td>NT$199</td></tr>
+    </table><p>Billing date: 2026-12-16</p></body></html>
+    """
+    tax_records = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=tax_html,
+        gmail_message_id="msg-tax-rows-and-helper",
+    )
+    assert len(tax_records) == 1
+    assert tax_records[0].item_name == "Sales Tax Helper"
+
+    # 6. Descriptive parenthetical text must not override YouTube
+    for body, msg_id in [
+        ("YouTube Premium (includes YouTube Music) NT$199. Billing date: 2026-12-16.", "msg-p-desc-1"),
+        ("YouTube Premium Family (Kids profiles supported) NT$479. Billing date: 2026-12-16.", "msg-p-desc-2"),
+        ("YouTube Premium (YouTube TV bundle) NT$199. Billing date: 2026-12-16.", "msg-p-desc-3"),
+    ]:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1
+        assert recs[0].item_name == "YouTube"
+
+    # 7. Merged raw_snippet keeps full original item line including date
+    merged_dated = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=(
+            "Item: iCloud+ 50GB NT$30 2026-12-10\n"
+            "Item: iCloud+ 200GB NT$90 2026-12-10"
+        ),
+        gmail_message_id="msg-apple-dated-lines",
+    )
+    assert len(merged_dated) == 1
+    assert merged_dated[0].amount == Decimal("120.00")
+    assert "2026-12-10" in merged_dated[0].raw_snippet
+    assert "50GB" in merged_dated[0].raw_snippet
+    assert "200GB" in merged_dated[0].raw_snippet
+
+    # 8. "390 TWD 2026-12-15" parses 390.00, NOT 2026.00
+    nf_trailing_twd = parse_email_by_sender(
+        sender="Netflix <info@account.netflix.com>",
+        subject="Your Netflix receipt",
+        body="Netflix Standard 390 TWD 2026-12-15",
+        gmail_message_id="msg-nf-390-twd-date",
+    )
+    assert len(nf_trailing_twd) == 1
+    assert nf_trailing_twd[0].amount == Decimal("390.00")
+    assert nf_trailing_twd[0].currency == "TWD"
+
+    # Nice-to-have: "Item: NT$199" must never use amount as item_name
+    amt_only_item = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body="Billing date: 2026-12-16. Item: NT$199",
+        gmail_message_id="msg-apple-amt-only-item",
+    )
+    assert amt_only_item == []
 
     non_period_ad_cases = [
         ("Try YouTube TV: YouTube Premium NT$199. Billing date: 2026-12-16.", "msg-gp-ad-colon"),
@@ -1646,6 +2048,102 @@ def test_pr10a_round14_deferred_boundary_cases() -> None:
     assert merged_long[0].raw_snippet.endswith("...")
 
 
+def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amount() -> None:
+    # 3. Unknown services are not hijacked by body ads
+    unknown_cases = [
+        ("Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
+        ("Thanks for trying YouTube! Billing date: 2026-12-16. Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
+        ("Try Spotify Premium. Billing date: 2026-12-16. Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
+        # 4. Trailing punctuation stripped after plan removal
+        ("Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
+        ("Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
+    ]
+    for body, expected_name, msg_id in unknown_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1, f"Failed for {msg_id}"
+        assert records[0].item_name == expected_name
+
+    # 5. Tax/payment/order rows skipped while "Sales Tax Helper" is kept
+    tax_html = """
+    <html><body><table>
+      <tr><td>Sales Tax Helper</td><td>NT$199</td></tr>
+      <tr><td>Sales Tax 5%</td><td>NT$10</td></tr>
+      <tr><td>Tax 5%</td><td>NT$10</td></tr>
+      <tr><td>營業稅 5%</td><td>NT$10</td></tr>
+      <tr><td>VAT 10%</td><td>NT$10</td></tr>
+      <tr><td>Total tax</td><td>NT$10</td></tr>
+      <tr><td>税込合計</td><td>NT$10</td></tr>
+      <tr><td>Subtotal before tax</td><td>NT$199</td></tr>
+      <tr><td>Payment method: Visa</td><td>NT$199</td></tr>
+      <tr><td>Order number GPA.1</td><td>NT$199</td></tr>
+    </table><p>Billing date: 2026-12-16</p></body></html>
+    """
+    tax_records = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=tax_html,
+        gmail_message_id="msg-tax-rows-and-helper",
+    )
+    assert len(tax_records) == 1
+    assert tax_records[0].item_name == "Sales Tax Helper"
+
+    # 6. Descriptive parenthetical text must not override YouTube
+    for body, msg_id in [
+        ("YouTube Premium (includes YouTube Music) NT$199. Billing date: 2026-12-16.", "msg-p-desc-1"),
+        ("YouTube Premium Family (Kids profiles supported) NT$479. Billing date: 2026-12-16.", "msg-p-desc-2"),
+        ("YouTube Premium (YouTube TV bundle) NT$199. Billing date: 2026-12-16.", "msg-p-desc-3"),
+    ]:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1
+        assert recs[0].item_name == "YouTube"
+
+    # 7. Merged raw_snippet keeps full original item line including date
+    merged_dated = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=(
+            "Item: iCloud+ 50GB NT$30 2026-12-10\n"
+            "Item: iCloud+ 200GB NT$90 2026-12-10"
+        ),
+        gmail_message_id="msg-apple-dated-lines",
+    )
+    assert len(merged_dated) == 1
+    assert merged_dated[0].amount == Decimal("120.00")
+    assert "2026-12-10" in merged_dated[0].raw_snippet
+    assert "50GB" in merged_dated[0].raw_snippet
+    assert "200GB" in merged_dated[0].raw_snippet
+
+    # 8. "390 TWD 2026-12-15" parses 390.00, NOT 2026.00
+    nf_trailing_twd = parse_email_by_sender(
+        sender="Netflix <info@account.netflix.com>",
+        subject="Your Netflix receipt",
+        body="Netflix Standard 390 TWD 2026-12-15",
+        gmail_message_id="msg-nf-390-twd-date",
+    )
+    assert len(nf_trailing_twd) == 1
+    assert nf_trailing_twd[0].amount == Decimal("390.00")
+    assert nf_trailing_twd[0].currency == "TWD"
+
+    # Nice-to-have: "Item: NT$199" must never use amount as item_name
+    amt_only_item = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body="Billing date: 2026-12-16. Item: NT$199",
+        gmail_message_id="msg-apple-amt-only-item",
+    )
+    assert amt_only_item == []
+
+
 def test_google_play_unlabeled_parens_only_service_and_span_block_break() -> None:
     parens_only = parse_email_by_sender(
         sender="Google Play <googleplay-noreply@google.com>",
@@ -1782,3 +2280,99 @@ def test_pr10a_round14_deferred_boundary_cases() -> None:
     assert merged_long[0].amount == Decimal("120.00")
     assert len(merged_long[0].raw_snippet) == 1000
     assert merged_long[0].raw_snippet.endswith("...")
+
+
+def test_pr10a_round1_fixes_unknown_trailing_punct_tax_rows_paren_and_year_amount() -> None:
+    # 3. Unknown services are not hijacked by body ads
+    unknown_cases = [
+        ("Disney+ Premium NT$270. Also watch Netflix. Billing date: 2026-12-16.", "Disney+", "msg-unk-1"),
+        ("Thanks for trying YouTube! Billing date: 2026-12-16. Duolingo Super NT$300.", "Duolingo", "msg-unk-2"),
+        ("Try Spotify Premium. Billing date: 2026-12-16. Disney+ Premium NT$270.", "Disney+", "msg-unk-3"),
+        # 4. Trailing punctuation stripped after plan removal
+        ("Disney+ - Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-4"),
+        ("Disney+: Premium NT$270. Billing date: 2026-12-16.", "Disney+", "msg-unk-5"),
+    ]
+    for body, expected_name, msg_id in unknown_cases:
+        records = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(records) == 1, f"Failed for {msg_id}"
+        assert records[0].item_name == expected_name
+
+    # 5. Tax/payment/order rows skipped while "Sales Tax Helper" is kept
+    tax_html = """
+    <html><body><table>
+      <tr><td>Sales Tax Helper</td><td>NT$199</td></tr>
+      <tr><td>Sales Tax 5%</td><td>NT$10</td></tr>
+      <tr><td>Tax 5%</td><td>NT$10</td></tr>
+      <tr><td>營業稅 5%</td><td>NT$10</td></tr>
+      <tr><td>VAT 10%</td><td>NT$10</td></tr>
+      <tr><td>Total tax</td><td>NT$10</td></tr>
+      <tr><td>税込合計</td><td>NT$10</td></tr>
+      <tr><td>Subtotal before tax</td><td>NT$199</td></tr>
+      <tr><td>Payment method: Visa</td><td>NT$199</td></tr>
+      <tr><td>Order number GPA.1</td><td>NT$199</td></tr>
+    </table><p>Billing date: 2026-12-16</p></body></html>
+    """
+    tax_records = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=tax_html,
+        gmail_message_id="msg-tax-rows-and-helper",
+    )
+    assert len(tax_records) == 1
+    assert tax_records[0].item_name == "Sales Tax Helper"
+
+    # 6. Descriptive parenthetical text must not override YouTube
+    for body, msg_id in [
+        ("YouTube Premium (includes YouTube Music) NT$199. Billing date: 2026-12-16.", "msg-p-desc-1"),
+        ("YouTube Premium Family (Kids profiles supported) NT$479. Billing date: 2026-12-16.", "msg-p-desc-2"),
+        ("YouTube Premium (YouTube TV bundle) NT$199. Billing date: 2026-12-16.", "msg-p-desc-3"),
+    ]:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1
+        assert recs[0].item_name == "YouTube"
+
+    # 7. Merged raw_snippet keeps full original item line including date
+    merged_dated = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=(
+            "Item: iCloud+ 50GB NT$30 2026-12-10\n"
+            "Item: iCloud+ 200GB NT$90 2026-12-10"
+        ),
+        gmail_message_id="msg-apple-dated-lines",
+    )
+    assert len(merged_dated) == 1
+    assert merged_dated[0].amount == Decimal("120.00")
+    assert "2026-12-10" in merged_dated[0].raw_snippet
+    assert "50GB" in merged_dated[0].raw_snippet
+    assert "200GB" in merged_dated[0].raw_snippet
+
+    # 8. "390 TWD 2026-12-15" parses 390.00, NOT 2026.00
+    nf_trailing_twd = parse_email_by_sender(
+        sender="Netflix <info@account.netflix.com>",
+        subject="Your Netflix receipt",
+        body="Netflix Standard 390 TWD 2026-12-15",
+        gmail_message_id="msg-nf-390-twd-date",
+    )
+    assert len(nf_trailing_twd) == 1
+    assert nf_trailing_twd[0].amount == Decimal("390.00")
+    assert nf_trailing_twd[0].currency == "TWD"
+
+    # Nice-to-have: "Item: NT$199" must never use amount as item_name
+    amt_only_item = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body="Billing date: 2026-12-16. Item: NT$199",
+        gmail_message_id="msg-apple-amt-only-item",
+    )
+    assert amt_only_item == []

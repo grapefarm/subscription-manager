@@ -74,6 +74,8 @@ export function SubscriptionFormModal({
     setStep('form');
   }
 
+  const effectiveCurrency = initialItem?.currency?.trim() || 'TWD';
+
   async function handleFormSubmit(event: FormEvent) {
     event.preventDefault();
     setValidationError(null);
@@ -112,7 +114,7 @@ export function SubscriptionFormModal({
     await onSubmit({
       name: name.trim(),
       amount: parsedAmount,
-      currency: 'TWD',
+      currency: effectiveCurrency,
       cycle,
       billingDay: parsedDay,
       billingMonth: parsedMonth,
@@ -235,7 +237,7 @@ export function SubscriptionFormModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="sub-amount" className="block text-label text-ink mb-2">
-                  金額（TWD）
+                  金額（{effectiveCurrency}）
                 </label>
                 <input
                   id="sub-amount"

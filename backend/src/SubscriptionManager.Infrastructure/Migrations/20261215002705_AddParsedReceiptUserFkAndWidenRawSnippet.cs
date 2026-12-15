@@ -31,7 +31,7 @@ namespace SubscriptionManager.Infrastructure.Migrations
                         SELECT 1 FROM "AspNetUsers" u WHERE u."Id" = r.user_id
                     );
                     GET DIAGNOSTICS deleted_count = ROW_COUNT;
-                    RAISE NOTICE 'Cleaned % orphan parsed_receipts row(s) before adding user_id FK', deleted_count;
+                    RAISE WARNING 'Cleaned % orphan parsed_receipts row(s) before adding user_id FK', deleted_count;
                 END $$;
                 """);
 

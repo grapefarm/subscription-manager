@@ -997,4 +997,100 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
       expect(screen.queryByRole('dialog', { name: '待確認收據清單' })).not.toBeInTheDocument();
     });
   });
+
+  it('preserves non-TWD currency when editing a USD subscription', async () => {
+    let putBody: Record<string, unknown> | null = null;
+    server.use(
+      http.get(`${API_BASE}/api/subscriptions`, () =>
+        HttpResponse.json([
+          ...INITIAL_SUBSCRIPTIONS,
+          {
+            id: '6',
+            name: 'YouTube',
+            amount: 13.99,
+            currency: 'USD',
+            cycle: 'monthly',
+            billingDay: 25,
+            billingMonth: null,
+            category: '影音',
+            status: 'active',
+            remindBeforeDays: 3,
+            startDate: '2026-12-25',
+            lastUsedDate: null,
+            monthlyAverage: 13.99,
+            nextBillingDate: '2026-12-25',
+            daysUntilBilling: 14,
+            yearlySavings: 167.88,
+            notes: null,
+          },
+        ])
+      ),
+      http.get(`${API_BASE}/api/subscriptions/6`, () =>
+        HttpResponse.json({
+          id: '6',
+          name: 'YouTube',
+          amount: 13.99,
+          currency: 'USD',
+          cycle: 'monthly',
+          billingDay: 25,
+          billingMonth: null,
+          category: '影音',
+          status: 'active',
+          remindBeforeDays: 3,
+          startDate: '2026-12-25',
+          lastUsedDate: null,
+          monthlyAverage: 13.99,
+          nextBillingDate: '2026-12-25',
+          daysUntilBilling: 14,
+          yearlySavings: 167.88,
+          notes: null,
+        })
+      ),
+      http.put(`${API_BASE}/api/subscriptions/6`, async ({ request }) => {
+        putBody = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({
+          id: '6',
+          name: 'YouTube',
+          amount: 13.99,
+          currency: 'USD',
+          cycle: 'monthly',
+          billingDay: 25,
+          billingMonth: null,
+          category: '影音',
+          status: 'active',
+          remindBeforeDays: 3,
+          startDate: '2026-12-25',
+          lastUsedDate: null,
+          monthlyAverage: 13.99,
+          nextBillingDate: '2026-12-25',
+          daysUntilBilling: 14,
+          yearlySavings: 167.88,
+          notes: null,
+        });
+      })
+    );
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('USD 13.99')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('USD 13.99'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '編輯' })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: '編輯' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('金額（USD）')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: '儲存' }));
+
+    await waitFor(() => {
+      expect(putBody).not.toBeNull();
+    });
+    expect(putBody!.currency).toBe('USD');
+  });
 });

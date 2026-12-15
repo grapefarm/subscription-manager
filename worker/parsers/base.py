@@ -193,11 +193,13 @@ def extract_html_table_rows(raw: str) -> list[str]:
 
 SKIP_RECEIPT_ROW_RE = re.compile(
     r"^(?:"
-    r"subtotal|tax|vat|gst|sales\s+tax|estimated\s+(?:tax|vat|gst)"
-    r"|shipping(?:\s+&\s+handling)?|amount\s+paid|payment|total|grand\s+total|discount"
-    r"|billing\s+date|next\s+billing\s+date|order(?:\s+(?:id|number))?"
-    r"|小計|稅金|稅額|營業稅|實付金額|總計|總金額|合計|折扣|扣款日|下次扣款日|訂單(?:編號)?|消費稅|消費税|税"
-    r")(?:\s*\([^)]*\))?(?:\s*[:：#].*)?$",
+    r"(?:subtotal|total\s+tax|estimated\s+(?:tax|vat|gst)|sales\s+tax|tax|vat|gst|"
+    r"shipping(?:\s+&\s+handling)?|amount\s+paid|payment(?:\s+method)?|total|grand\s+total|discount|"
+    r"billing\s+date|next\s+billing\s+date|order(?:\s+(?:id|number|no\.?))?|"
+    r"小計|稅金|稅額|營業稅|實付金額|總計|總金額|合計|折扣|扣款日|下次扣款日|訂單(?:編號)?|消費稅|消費税|税込(?:合計)?|税)"
+    r"(?:\s*$|\s*\d+(?:\.\d+)?%|\s*\([^)]*\)|\s*[:：#].*|\s+(?:before\s+tax|due|paid|gpa\..*))"
+    r"|(?:payment\s+method|order\s+(?:number|id))\b.*"
+    r")$",
     re.IGNORECASE,
 )
 
@@ -283,10 +285,10 @@ _TOTAL_AMOUNT_RE = re.compile(
 )
 
 _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("TWD", re.compile(r"(?:NT\$|TWD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
-    ("JPY", re.compile(r"(?:¥|￥|JPY)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
-    ("USD", re.compile(r"(?:US\$|USD|\$)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
-    ("EUR", re.compile(r"(?:€|EUR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)", re.IGNORECASE)),
+    ("TWD", re.compile(r"(?:NT\$|TWD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
+    ("JPY", re.compile(r"(?:¥|￥|JPY)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
+    ("USD", re.compile(r"(?:US\$|USD|\$)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
+    ("EUR", re.compile(r"(?:€|EUR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
 )
 _TRAILING_CURRENCY_RE = re.compile(
     r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(TWD|USD|JPY|EUR)\b",
@@ -295,6 +297,17 @@ _TRAILING_CURRENCY_RE = re.compile(
 
 
 def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
+    trailing = _TRAILING_CURRENCY_RE.search(text)
+    if trailing:
+        raw_number = trailing.group(1).replace(",", "")
+        currency = trailing.group(2).upper()
+        try:
+            value = Decimal(raw_number).quantize(Decimal("0.01"))
+            if MIN_AMOUNT <= value <= MAX_AMOUNT:
+                return value, currency
+        except InvalidOperation:
+            pass
+
     for currency, pattern in _CURRENCY_PATTERNS:
         match = pattern.search(text)
         if match:
@@ -306,17 +319,6 @@ def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
             if MIN_AMOUNT <= value <= MAX_AMOUNT:
                 return value, currency
             return None
-
-    trailing = _TRAILING_CURRENCY_RE.search(text)
-    if trailing:
-        raw_number = trailing.group(1).replace(",", "")
-        currency = trailing.group(2).upper()
-        try:
-            value = Decimal(raw_number).quantize(Decimal("0.01"))
-            if MIN_AMOUNT <= value <= MAX_AMOUNT:
-                return value, currency
-        except InvalidOperation:
-            pass
     return None
 
 

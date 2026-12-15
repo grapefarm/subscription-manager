@@ -22,12 +22,13 @@ def _parse_optional_iso_date(raw: Any) -> date | None:
 
 
 def _dedup_batch_records(records: list[ParsedReceiptRecord]) -> list[ParsedReceiptRecord]:
-    """Deduplicate overlaps within the same provider (Play vs Apple keep separate pending rows)."""
-    seen: set[tuple[str, str, object, object]] = set()
+    """Deduplicate overlaps only within the same provider and same email (gmail_message_id)."""
+    seen: set[tuple[str, str, str, object, object]] = set()
     unique: list[ParsedReceiptRecord] = []
     for rec in records:
         key = (
             rec.provider.strip().lower(),
+            rec.gmail_message_id.strip(),
             rec.item_name.strip().lower(),
             rec.amount,
             rec.billing_date,

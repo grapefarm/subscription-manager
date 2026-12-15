@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+import html
 import re
 
 from .base import (
@@ -51,7 +52,9 @@ _PLAN_STRIP_RE = re.compile(
 def _normalize_apple_item_name(raw_name: str) -> str:
     cleaned = re.sub(r"\([^)]*\)|（[^）]*）", "", raw_name).strip()
     while True:
-        stripped = _PLAN_STRIP_RE.sub("", cleaned).strip()
+        stripped = re.sub(r"[\s\-:：,，]+$", "", cleaned)
+        stripped = _PLAN_STRIP_RE.sub("", stripped).strip()
+        stripped = re.sub(r"[\s\-:：,，]+$", "", stripped)
         if stripped == cleaned or not stripped:
             break
         cleaned = stripped
@@ -59,6 +62,12 @@ def _normalize_apple_item_name(raw_name: str) -> str:
     if canonical is not None:
         return canonical
     return cleaned[:120] or "Apple"
+
+
+def _segment_apple_body(raw_body: str) -> str:
+    text = re.sub(r"</?(?:p|div|br|li|tr|td|th|h[1-6])\b[^>]*>", "\n", raw_body, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return html.unescape(text)
 
 
 def _infer_single_apple_item_name(clean_subject: str, clean_body: str) -> str:
@@ -135,17 +144,34 @@ def parse_apple_email(
     snippet = build_snippet(clean_subject, clean_body)
     msg_id = gmail_message_id.strip()
 
+    segmented_for_items = _segment_apple_body(body) if body else clean_body
     item_tuples: list[tuple[str, str, str]] = []
-    for match in _APPLE_ITEM_LINE_RE.finditer(clean_body):
+    for match in _APPLE_ITEM_LINE_RE.finditer(segmented_for_items):
         raw_item = match.group(1).strip()
-        if not raw_item or _GARBAGE_APPLE_ITEM_RE.match(raw_item) or SKIP_RECEIPT_ROW_RE.search(raw_item):
+        if (
+            not raw_item
+            or _GARBAGE_APPLE_ITEM_RE.match(raw_item)
+            or SKIP_RECEIPT_ROW_RE.search(raw_item)
+            or re.fullmatch(_CURRENCY_TOKEN, raw_item, re.IGNORECASE)
+        ):
             continue
-        item_tuples.append((raw_item, match.group(2), match.group(0)))
+        full_line_match = re.search(
+            r"^(.*?)(?=\s+(?:item|品項|項目|訂閱項目|subscription)\s*[:：]|\r?\n|$)",
+            segmented_for_items[match.start():],
+            re.IGNORECASE,
+        )
+        full_line = full_line_match.group(1).strip() if full_line_match else match.group(0)
+        item_tuples.append((raw_item, match.group(2), full_line))
 
     if not item_tuples:
         item_tuples = _extract_table_item_candidates(body)
 
-    if not item_tuples and re.search(r"(?:item|品項|項目|訂閱項目|subscription)\s*[:：]\s*(?:item|品項|項目|訂閱項目|subscription)\s*[:：]", clean_body, re.IGNORECASE):
+    if not item_tuples and re.search(
+        r"(?:item|品項|項目|訂閱項目|subscription)\s*[:：]\s*(?:(?:item|品項|項目|訂閱項目|subscription)\s*[:：]|"
+        rf"{_CURRENCY_TOKEN})",
+        clean_body,
+        re.IGNORECASE,
+    ):
         return []
 
     if item_tuples:

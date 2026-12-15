@@ -53,7 +53,9 @@ _PLAN_STRIP_RE = re.compile(
 def _normalize_item_name(raw_name: str) -> str:
     cleaned = re.sub(r"\([^)]*\)|（[^）]*）", "", raw_name).strip()
     while True:
-        stripped = _PLAN_STRIP_RE.sub("", cleaned).strip()
+        stripped = re.sub(r"[\s\-:：,，]+$", "", cleaned)
+        stripped = _PLAN_STRIP_RE.sub("", stripped).strip()
+        stripped = re.sub(r"[\s\-:：,，]+$", "", stripped)
         if stripped == cleaned or not stripped:
             break
         cleaned = stripped
@@ -136,13 +138,11 @@ def _apply_paren_variant(
         return base_canonical
     for idx_str in placeholder_re.findall(raw_segment):
         inner = paren_contents[int(idx_str)].strip("()（） ")
-        if _PROMO_CLAUSE_RE.search(inner) or re.search(r"\b(?:promo|ad|free)\b", inner, re.IGNORECASE):
-            continue
-        if re.search(r"\bkids\b", inner, re.IGNORECASE):
+        if re.fullmatch(r"kids", inner, re.IGNORECASE):
             return "YouTube Kids"
-        if re.search(r"\bmusic\b", inner, re.IGNORECASE):
+        if re.fullmatch(r"music", inner, re.IGNORECASE):
             return "YouTube Music"
-        if re.search(r"\btv\b", inner, re.IGNORECASE):
+        if re.fullmatch(r"tv", inner, re.IGNORECASE):
             return "YouTube TV"
     return base_canonical
 
@@ -204,12 +204,23 @@ def _find_service_before_amount_in_segmented(segmented: str) -> tuple[str | None
 def _clean_unknown_candidate(raw_candidate: str | None) -> str | None:
     if not raw_candidate:
         return None
-    cleaned = raw_candidate.strip(" ,，.。:-")
+    cleaned = raw_candidate.strip(" ,，.。:-：")
     cleaned = re.sub(r"^(?:order|訂單)\s*(?:number|id|號碼)?\s*[:：]?\s*", "", cleaned, flags=re.IGNORECASE).strip()
-    if not cleaned or _GARBAGE_ITEM_RE.match(cleaned) or _BOILERPLATE_UNKNOWN_RE.match(cleaned):
+    if (
+        not cleaned
+        or _GARBAGE_ITEM_RE.match(cleaned)
+        or _BOILERPLATE_UNKNOWN_RE.match(cleaned)
+        or _PURE_MODIFIER_RE.match(cleaned)
+        or re.fullmatch(_CURRENCY_TOKEN, cleaned, re.IGNORECASE)
+    ):
         return None
     normalized = _normalize_item_name(cleaned)
-    if _BOILERPLATE_UNKNOWN_RE.match(normalized) or normalized == "Google Play":
+    if (
+        _BOILERPLATE_UNKNOWN_RE.match(normalized)
+        or _PURE_MODIFIER_RE.match(normalized)
+        or normalized == "Google Play"
+        or re.fullmatch(_CURRENCY_TOKEN, normalized, re.IGNORECASE)
+    ):
         return None
     return normalized
 
@@ -260,6 +271,9 @@ def _infer_item_name_from_text(clean_subject: str, clean_body: str, raw_body: st
         if unknown_candidate is None:
             unknown_candidate = _clean_unknown_candidate(after_first_sentence)
 
+    if unknown_candidate is not None:
+        return unknown_candidate
+
     # Fallback 2: general service presence in body (body ads never decide TV / Kids / Music)
     combined = f"{clean_subject}\n{clean_body}".lower()
     if "youtube" in combined:
@@ -272,8 +286,6 @@ def _infer_item_name_from_text(clean_subject: str, clean_body: str, raw_body: st
         return "Google One"
     if "chatgpt" in combined:
         return "ChatGPT"
-    if unknown_candidate is not None:
-        return unknown_candidate
     return "Google Play"
 
 
@@ -322,12 +334,24 @@ def parse_google_play_email(
     cycle = extract_cycle(combined, default="monthly")
     msg_id = gmail_message_id.strip()
 
+    segmented_for_items = _segment_body_preserving_blocks(body, break_on_span=False) if body else clean_body
     item_tuples: list[tuple[str, str, str]] = []
-    for match in _LINE_ITEM_RE.finditer(clean_body):
+    for match in _LINE_ITEM_RE.finditer(segmented_for_items):
         raw_item = match.group(1).strip()
-        if not raw_item or _GARBAGE_ITEM_RE.match(raw_item) or SKIP_RECEIPT_ROW_RE.search(raw_item):
+        if (
+            not raw_item
+            or _GARBAGE_ITEM_RE.match(raw_item)
+            or SKIP_RECEIPT_ROW_RE.search(raw_item)
+            or re.fullmatch(_CURRENCY_TOKEN, raw_item, re.IGNORECASE)
+        ):
             continue
-        item_tuples.append((raw_item, match.group(2), match.group(0)))
+        full_line_match = re.search(
+            r"^(.*?)(?=\s+(?:item|品項|項目|商品|subscription|訂閱)\s*[:：]|\r?\n|$)",
+            segmented_for_items[match.start():],
+            re.IGNORECASE,
+        )
+        full_line = full_line_match.group(1).strip() if full_line_match else match.group(0)
+        item_tuples.append((raw_item, match.group(2), full_line))
 
     if not item_tuples:
         item_tuples = _extract_table_item_candidates(body)
