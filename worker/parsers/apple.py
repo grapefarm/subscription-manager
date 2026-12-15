@@ -15,6 +15,7 @@ from .base import (
     extract_billing_dates,
     extract_cycle,
     extract_html_table_cells,
+    extract_labeled_item_tuples,
     html_to_text,
     infer_category_by_service,
     merge_same_item_records,
@@ -120,27 +121,7 @@ def parse_apple_email(
 
     segmented_for_items = _segment_apple_body(body) if body else clean_body
     label_re = re.compile(r"(?:item|品項|項目|訂閱項目|subscription)\s*[:：]", re.IGNORECASE)
-    label_matches = list(label_re.finditer(segmented_for_items))
-    has_item_label = bool(label_matches)
-    item_tuples: list[tuple[str, str, str]] = []
-
-    for idx, lbl_match in enumerate(label_matches):
-        chunk_start = lbl_match.start()
-        chunk_end = label_matches[idx + 1].start() if idx + 1 < len(label_matches) else len(segmented_for_items)
-        raw_chunk = segmented_for_items[chunk_start:chunk_end].strip()
-        after_label = raw_chunk[lbl_match.end() - chunk_start :].strip()
-        amt_match = re.search(rf"({_CURRENCY_TOKEN})", after_label, re.IGNORECASE)
-        if not amt_match:
-            continue
-        raw_item = truncate_labeled_item_text(after_label[: amt_match.start()])
-        if (
-            not raw_item
-            or _GARBAGE_APPLE_ITEM_RE.match(raw_item)
-            or SKIP_RECEIPT_ROW_RE.search(raw_item)
-            or re.match(rf"^(?:{_CURRENCY_TOKEN})", raw_item, re.IGNORECASE)
-        ):
-            continue
-        item_tuples.append((raw_item, amt_match.group(1), raw_chunk))
+    item_tuples, has_item_label = extract_labeled_item_tuples(segmented_for_items, label_re, _GARBAGE_APPLE_ITEM_RE)
 
     if not item_tuples:
         item_tuples = _extract_table_item_candidates(body)

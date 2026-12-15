@@ -531,14 +531,12 @@ def merge_same_item_records(
 
 _LABELED_ITEM_BREAK_RE = re.compile(
     rf"(?:\r?\n"
-    rf"|\.\s+"
     rf"|。"
-    rf"|,\s+"
     rf"|，"
     rf"|{_CURRENCY_TOKEN}"
     rf"|\d{{4}}[-./]\d{{1,2}}[-./]\d{{1,2}}"
     rf"|\d{{4}}\s*年\s*\d{{1,2}}\s*月\s*\d{{1,2}}\s*日"
-    rf"|\s+(?:total|subtotal|amount|price)(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|twd|usd|jpy|\d)|$)"
+    rf"|\s+(?:total|subtotal|amount|price|tax|vat|gst)(?=\s*[:：]|\s+(?:nt\$|us\$|\$|¥|twd|usd|jpy|\d)|$)"
     rf"|\s+(?:總計|合計|金額|價格|料金|billing\s+date|扣款日)(?=\s*[:：]|\s|$))",
     re.IGNORECASE,
 )
@@ -592,3 +590,53 @@ def normalize_labeled_item_name(raw_name: str, fallback: str) -> str:
             break
         unknown_candidate = stripped
     return unknown_candidate[:120] or fallback
+
+
+def extract_labeled_item_tuples(
+    segmented_text: str,
+    label_re: re.Pattern[str],
+    garbage_re: re.Pattern[str],
+) -> tuple[list[tuple[str, str, str]], bool]:
+    """Extract (raw_item, amount_text, snippet_lines) from labeled item lines.
+
+    Only checks the label line itself or an immediately following line that starts
+    with a currency amount (skipping Tax/Total/footer lines so raw_snippet stays clean).
+    """
+    label_matches = list(label_re.finditer(segmented_text))
+    has_item_label = bool(label_matches)
+    item_tuples: list[tuple[str, str, str]] = []
+
+    for idx, lbl_match in enumerate(label_matches):
+        chunk_start = lbl_match.start()
+        chunk_end = label_matches[idx + 1].start() if idx + 1 < len(label_matches) else len(segmented_text)
+        lines = [ln.strip() for ln in segmented_text[chunk_start:chunk_end].splitlines() if ln.strip()]
+        if not lines:
+            continue
+
+        first_line = lines[0]
+        after_label_first = first_line[lbl_match.end() - chunk_start :].strip()
+        amt_match = re.search(rf"({_CURRENCY_TOKEN})", after_label_first, re.IGNORECASE)
+        if amt_match:
+            raw_item = truncate_labeled_item_text(after_label_first[: amt_match.start()])
+            amount_text = amt_match.group(1)
+            full_text = first_line
+        elif len(lines) >= 2 and not SKIP_RECEIPT_ROW_RE.search(lines[1]):
+            next_amt = re.match(rf"^\s*({_CURRENCY_TOKEN})", lines[1], re.IGNORECASE)
+            if not next_amt:
+                continue
+            raw_item = truncate_labeled_item_text(after_label_first)
+            amount_text = next_amt.group(1)
+            full_text = f"{first_line} {lines[1]}"
+        else:
+            continue
+
+        if (
+            not raw_item
+            or garbage_re.match(raw_item)
+            or SKIP_RECEIPT_ROW_RE.search(raw_item)
+            or re.match(rf"^(?:{_CURRENCY_TOKEN})", raw_item, re.IGNORECASE)
+        ):
+            continue
+        item_tuples.append((raw_item, amount_text, full_text))
+
+    return item_tuples, has_item_label

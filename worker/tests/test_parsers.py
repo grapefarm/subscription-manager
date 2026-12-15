@@ -1651,3 +1651,70 @@ def test_pr10a_round5_fallback_order_labeled_truncation_and_unknown_plan_preserv
         assert len(ap_rec) == 1 and ap_rec[0].item_name == expected_name
 
 
+def test_pr10a_round6_abbreviations_clean_snippet_and_tax_before_total() -> None:
+    # 1. Abbreviations and commas inside labeled item names must not be truncated
+    abbr_cases = [
+        ("Item: Dr. Panda NT$100. Billing date: 2026-12-16.", "Dr. Panda", "msg-r6-a1"),
+        ("Item: Mr. Bean Pro NT$100. Billing date: 2026-12-16.", "Mr. Bean Pro", "msg-r6-a2"),
+        ("Item: St. Louis Times NT$100. Billing date: 2026-12-16.", "St. Louis Times", "msg-r6-a3"),
+        ("Item: Vol. 2 Reader NT$100. Billing date: 2026-12-16.", "Vol. 2 Reader", "msg-r6-a4"),
+        ("Item: A.B.C. Reader NT$100. Billing date: 2026-12-16.", "A.B.C. Reader", "msg-r6-a5"),
+        ("Item: Acme Corp. Pro NT$100. Billing date: 2026-12-16.", "Acme Corp. Pro", "msg-r6-a6"),
+        ("Item: Hello, World Pro NT$100. Billing date: 2026-12-16.", "Hello, World Pro", "msg-r6-a7"),
+        ("Item: Foo Bar, Inc. Plus NT$100. Billing date: 2026-12-16.", "Foo Bar, Inc. Plus", "msg-r6-a8"),
+    ]
+    for body, expected_name, msg_id in abbr_cases:
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=body,
+            gmail_message_id=msg_id,
+        )
+        assert len(recs) == 1, f"Failed for {msg_id}"
+        assert recs[0].item_name == expected_name
+
+    # 2a. Merged same-name items must keep only item lines in raw_snippet (exclude payment/address/footer)
+    footer_body = (
+        "Item: Foo Pro NT$100\n"
+        "Item: Foo Pro NT$150\n"
+        "Billing date: 2026-12-16\n"
+        "Payment method: Visa ending 1234\n"
+        "123 Main Street, Taipei, Taiwan\n"
+        "Google LLC, 1600 Amphitheatre Parkway, Mountain View, CA 94043"
+    )
+    merged_gp = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body=footer_body,
+        gmail_message_id="msg-r6-footer-gp",
+    )
+    assert len(merged_gp) == 1
+    assert merged_gp[0].item_name == "Foo Pro"
+    assert merged_gp[0].amount == Decimal("250.00")
+    assert merged_gp[0].raw_snippet == "Item: Foo Pro NT$100 | Item: Foo Pro NT$150"
+    assert "Visa" not in merged_gp[0].raw_snippet
+    assert "Amphitheatre" not in merged_gp[0].raw_snippet
+
+    # 2b. Tax line between item and Total must pick Total (270), not Tax (13)
+    tax_before_total = "Item: Foo Pro\nTax: NT$13\nTotal: NT$270\nBilling date: 2026-12-16"
+    tax_gp = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body=tax_before_total,
+        gmail_message_id="msg-r6-tax-gp",
+    )
+    assert len(tax_gp) == 1
+    assert tax_gp[0].item_name == "Foo Pro"
+    assert tax_gp[0].amount == Decimal("270.00")
+
+    tax_ap = parse_email_by_sender(
+        sender="Apple <no_reply@email.apple.com>",
+        subject="Your receipt from Apple",
+        body=tax_before_total,
+        gmail_message_id="msg-r6-tax-ap",
+    )
+    assert len(tax_ap) == 1
+    assert tax_ap[0].item_name == "Foo Pro"
+    assert tax_ap[0].amount == Decimal("270.00")
+
+
