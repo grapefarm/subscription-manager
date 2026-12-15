@@ -571,6 +571,10 @@ export default function App() {
     if (!currentAuth || window.location.pathname !== '/auth/gmail/callback') {
       return;
     }
+    if (currentAuth.user.email.trim().toLowerCase() === 'demo@subman.app') {
+      window.history.replaceState(null, '', '/');
+      return;
+    }
     const params = new URLSearchParams(window.location.search);
     const oauthError = params.get('error');
     if (oauthError) {
@@ -1187,7 +1191,10 @@ export default function App() {
           gmailStatus={gmailStatus}
           gmailSubmitting={gmailSubmitting}
           gmailError={gmailError}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            setSettingsOpen(false);
+            setGmailError(null);
+          }}
           onExport={handleExportJson}
           onImport={handleImportJson}
           onCreateSampleReceipt={handleCreateSampleReceipt}

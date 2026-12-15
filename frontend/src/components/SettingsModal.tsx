@@ -129,11 +129,11 @@ export function SettingsModal({
           </button>
         </section>
 
-        {gmailStatus && !gmailStatus.isDemo && (
+        {!gmailStatus?.isDemo && (gmailStatus || gmailError) && (
           <section className="space-y-3 pt-4 border-t border-border-subtle">
             <h3 className="text-h3 text-ink">Gmail 收據同步</h3>
 
-            {gmailStatus.status === 'revoked' && (
+            {gmailStatus?.status === 'revoked' && (
               <div
                 role="alert"
                 className="flex items-center gap-2 rounded-lg bg-warning-bg px-3.5 py-2.5 text-body-sm text-warning"
@@ -143,7 +143,7 @@ export function SettingsModal({
               </div>
             )}
 
-            {gmailStatus.status === 'disconnected' && (
+            {gmailStatus?.status === 'disconnected' && (
               <>
                 <p className="text-body-sm text-ink-secondary">
                   僅申請唯讀權限（gmail.readonly），只掃描最近 35 天五家訂閱收據信。目前為 Google 測試模式，連結可能每週失效，屆時需重新連結。
@@ -160,7 +160,7 @@ export function SettingsModal({
               </>
             )}
 
-            {gmailStatus.status === 'active' && (
+            {gmailStatus?.status === 'active' && (
               <>
                 <p className="text-body-sm text-ink-secondary">
                   已連結 Gmail（唯讀收據掃描）。上次掃描時間：
@@ -183,7 +183,7 @@ export function SettingsModal({
               </>
             )}
 
-            {gmailStatus.status === 'revoked' && (
+            {gmailStatus?.status === 'revoked' && (
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"

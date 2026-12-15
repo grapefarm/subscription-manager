@@ -410,7 +410,7 @@ public static class ReceiptEndpoints
     private static readonly HashSet<string> PlanSuffixTokens = new(StringComparer.OrdinalIgnoreCase)
     {
         "premium", "standard", "basic", "family", "duo", "student", "individual",
-        "plus", "pro", "plan", "annual", "yearly", "monthly", "quarterly",
+        "plus", "pro", "super", "plan", "annual", "yearly", "monthly", "quarterly",
         "方案", "個人", "家庭", "雙人", "學生", "高級", "標準", "基本", "年繳", "年額", "月繳", "季繳"
     };
 

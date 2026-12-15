@@ -1300,4 +1300,57 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
     });
     expect(window.location.pathname).toBe('/');
   });
+
+  it('clears gmailError on SettingsModal close, preserves callback error if status fails, and ignores callback for Demo account', async () => {
+    localStorage.setItem(
+      'subman_auth',
+      JSON.stringify({
+        accessToken: 'test-access',
+        refreshToken: 'test-refresh',
+        expiresAt: '2099-01-01T00:00:00Z',
+        user: { id: 'user-1', email: 'normal@example.com' },
+      })
+    );
+    window.history.replaceState(null, '', '/auth/gmail/callback?code=c1&state=s1');
+
+    server.use(
+      http.get(`${API_BASE}/api/gmail/status`, () => new HttpResponse(null, { status: 500 })),
+      http.post(`${API_BASE}/api/gmail/oauth/callback`, () =>
+        HttpResponse.json(
+          { message: 'OAuth state 驗證失敗或已過期，請重新連結 Gmail。' },
+          { status: 400 }
+        )
+      )
+    );
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('OAuth state 驗證失敗或已過期，請重新連結 Gmail。')
+      ).toBeInTheDocument();
+    });
+
+    // Closing SettingsModal clears gmailError
+    fireEvent.click(screen.getByRole('button', { name: '關閉設定' }));
+    fireEvent.click(screen.getByRole('button', { name: '設定' }));
+    await waitFor(() => {
+      expect(screen.getByText('資料備份與設定')).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByText('OAuth state 驗證失敗或已過期，請重新連結 Gmail。')
+    ).not.toBeInTheDocument();
+
+    // Demo account visiting /auth/gmail/callback does NOT open SettingsModal
+    fireEvent.click(screen.getByRole('button', { name: '關閉設定' }));
+    fireEvent.click(screen.getByRole('button', { name: '登出' }));
+    window.history.replaceState(null, '', '/auth/gmail/callback?error=access_denied');
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+    expect(window.location.pathname).toBe('/');
+    expect(screen.queryByText('資料備份與設定')).not.toBeInTheDocument();
+  });
 });
