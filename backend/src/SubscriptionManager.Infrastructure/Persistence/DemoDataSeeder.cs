@@ -83,7 +83,16 @@ public static class DemoDataSeeder
             db.ReminderLogs.RemoveRange(existingReminderLogs);
         }
 
-        if (existing.Count > 0 || existingReceipts.Count > 0 || existingReminderLogs.Count > 0)
+        var existingGmailTokens = await db.GmailTokens
+            .Where(t => t.UserId == user.Id)
+            .ToListAsync(cancellationToken);
+
+        if (existingGmailTokens.Count > 0)
+        {
+            db.GmailTokens.RemoveRange(existingGmailTokens);
+        }
+
+        if (existing.Count > 0 || existingReceipts.Count > 0 || existingReminderLogs.Count > 0 || existingGmailTokens.Count > 0)
         {
             await db.SaveChangesAsync(cancellationToken);
         }

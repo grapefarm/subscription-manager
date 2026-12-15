@@ -29,3 +29,21 @@ services:
         value: "26"
       - key: VITE_API_BASE_URL
         sync: false
+
+  - type: cron
+    name: subscription-manager-worker
+    runtime: docker
+    rootDir: worker
+    dockerfilePath: ./Dockerfile
+    # Asia/Taipei 02:00 (Render Cron uses UTC)
+    schedule: "0 18 * * *"
+    dockerCommand: python gmail_worker.py --scan-gmail
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: GMAIL_TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false

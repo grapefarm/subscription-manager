@@ -123,3 +123,123 @@ def insert_pending_receipts(
 ) -> int:
     """Insert pending receipts into parsed_receipts and return newly inserted row count."""
     return insert_pending_receipts_batch(database_url, user_id, records).inserted
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveGmailToken:
+    user_id: UUID
+    encrypted_refresh_token: str
+    access_token_expires_at: datetime | None
+
+
+FETCH_ACTIVE_GMAIL_TOKENS_SQL = """
+SELECT gt.user_id, gt.encrypted_refresh_token, gt.access_token_expires_at
+FROM gmail_tokens gt
+INNER JOIN "AspNetUsers" u ON u."Id" = gt.user_id
+WHERE gt.status = 'active'
+  AND LOWER(COALESCE(u."Email", '')) <> 'demo@subman.app'
+ORDER BY gt.updated_at ASC
+"""
+
+UPDATE_REFRESHED_GMAIL_TOKEN_SQL = """
+UPDATE gmail_tokens
+SET encrypted_refresh_token = %(encrypted_refresh_token)s,
+    access_token_expires_at = %(access_token_expires_at)s,
+    updated_at = %(updated_at)s,
+    last_error_code = NULL
+WHERE user_id = %(user_id)s
+"""
+
+UPDATE_GMAIL_TOKEN_LAST_SCANNED_SQL = """
+UPDATE gmail_tokens
+SET last_scanned_at = %(last_scanned_at)s,
+    updated_at = %(updated_at)s
+WHERE user_id = %(user_id)s
+"""
+
+MARK_GMAIL_TOKEN_REVOKED_SQL = """
+UPDATE gmail_tokens
+SET status = 'revoked',
+    last_error_code = %(error_code)s,
+    updated_at = %(updated_at)s
+WHERE user_id = %(user_id)s
+"""
+
+
+def fetch_active_gmail_tokens(database_url: str) -> list[ActiveGmailToken]:
+    """Return active Gmail tokens excluding demo@subman.app."""
+    tokens: list[ActiveGmailToken] = []
+    with psycopg.connect(database_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(FETCH_ACTIVE_GMAIL_TOKENS_SQL)
+            for user_id_val, enc_rt, exp_at in cur.fetchall():
+                uid = user_id_val if isinstance(user_id_val, UUID) else UUID(str(user_id_val))
+                tokens.append(
+                    ActiveGmailToken(
+                        user_id=uid,
+                        encrypted_refresh_token=str(enc_rt),
+                        access_token_expires_at=exp_at,
+                    )
+                )
+    return tokens
+
+
+def update_refreshed_gmail_token(
+    database_url: str,
+    user_id: UUID,
+    encrypted_refresh_token: str,
+    access_token_expires_at: datetime | None,
+) -> None:
+    """Persist rotated/re-encrypted refresh token and access_token_expires_at immediately after refresh."""
+    now = datetime.now(timezone.utc)
+    with psycopg.connect(database_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                UPDATE_REFRESHED_GMAIL_TOKEN_SQL,
+                {
+                    "user_id": user_id,
+                    "encrypted_refresh_token": encrypted_refresh_token,
+                    "access_token_expires_at": access_token_expires_at,
+                    "updated_at": now,
+                },
+            )
+        conn.commit()
+
+
+def update_gmail_token_last_scanned(
+    database_url: str,
+    user_id: UUID,
+    last_scanned_at: datetime,
+) -> None:
+    """Update last_scanned_at after a full scan/parse/insert succeeds."""
+    now = datetime.now(timezone.utc)
+    with psycopg.connect(database_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                UPDATE_GMAIL_TOKEN_LAST_SCANNED_SQL,
+                {
+                    "user_id": user_id,
+                    "last_scanned_at": last_scanned_at,
+                    "updated_at": now,
+                },
+            )
+        conn.commit()
+
+
+def mark_gmail_token_revoked(
+    database_url: str,
+    user_id: UUID,
+    error_code: str = "invalid_grant",
+) -> None:
+    now = datetime.now(timezone.utc)
+    with psycopg.connect(database_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                MARK_GMAIL_TOKEN_REVOKED_SQL,
+                {
+                    "user_id": user_id,
+                    "error_code": error_code[:64],
+                    "updated_at": now,
+                },
+            )
+        conn.commit()
