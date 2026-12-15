@@ -1,3 +1,5 @@
+# Render Blueprint: Web Service (C# API) + Static Site (React) + external Neon PostgreSQL 17.
+# Gmail receipt scanning runs on GitHub Actions (.github/workflows/scan-gmail.yml) at UTC 18:00 (Asia/Taipei 02:00).
 services:
   - type: web
     name: subscription-manager-api
@@ -12,6 +14,16 @@ services:
       - key: ConnectionStrings__DefaultConnection
         sync: false
       - key: Jwt__Secret
+        sync: false
+      - key: Cors__AllowedOrigins__0
+        sync: false
+      - key: GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_TOKEN_ENCRYPTION_KEY
         sync: false
 
   - type: web
@@ -28,22 +40,4 @@ services:
       - key: NODE_VERSION
         value: "26"
       - key: VITE_API_BASE_URL
-        sync: false
-
-  - type: cron
-    name: subscription-manager-worker
-    runtime: docker
-    rootDir: worker
-    dockerfilePath: ./Dockerfile
-    # Asia/Taipei 02:00 (Render Cron uses UTC)
-    schedule: "0 18 * * *"
-    dockerCommand: python gmail_worker.py --scan-gmail
-    envVars:
-      - key: DATABASE_URL
-        sync: false
-      - key: GMAIL_TOKEN_ENCRYPTION_KEY
-        sync: false
-      - key: GOOGLE_OAUTH_CLIENT_ID
-        sync: false
-      - key: GOOGLE_OAUTH_CLIENT_SECRET
         sync: false
