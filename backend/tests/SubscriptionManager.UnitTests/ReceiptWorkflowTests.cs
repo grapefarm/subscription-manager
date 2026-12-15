@@ -813,4 +813,64 @@ public class ReceiptWorkflowTests(TestWebApplicationFactory factory)
         Assert.NotNull(fk);
         Assert.Equal(DeleteBehavior.Cascade, fk.DeleteBehavior);
     }
+
+    [Fact]
+    public async Task Duolingo_And_DuolingoSuper_MergeOnConfirm()
+    {
+        var client = await CreateRegisteredClientAsync();
+        var profile = await client.GetFromJsonAsync<AuthUserDto>("/api/auth/me");
+        Assert.NotNull(profile);
+
+        var createSub = await client.PostAsJsonAsync(
+            "/api/subscriptions",
+            new CreateSubscriptionRequest(
+                Name: "Duolingo",
+                Amount: 240.00m,
+                Currency: "TWD",
+                Cycle: "monthly",
+                BillingDay: 15,
+                BillingMonth: null,
+                Category: "工具",
+                RemindBeforeDays: 3,
+                StartDate: new DateOnly(2026, 12, 1),
+                Notes: null));
+        Assert.Equal(HttpStatusCode.Created, createSub.StatusCode);
+
+        var receiptId = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.ParsedReceipts.Add(new ParsedReceipt
+            {
+                Id = receiptId,
+                UserId = profile.Id,
+                Provider = "google_play",
+                ItemName = "Duolingo Super",
+                Amount = 300.00m,
+                Currency = "TWD",
+                BillingDate = new DateOnly(2026, 12, 15),
+                NextBillingDate = new DateOnly(2027, 1, 15),
+                GmailMessageId = $"msg-duolingo-{Guid.NewGuid():N}",
+                RawSnippet = "Item: Duolingo Super NT$300",
+                Cycle = SubscriptionCycle.Monthly,
+                Category = "工具",
+                Status = ParsedReceiptStatus.Pending,
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var confirmRes = await client.PostAsJsonAsync(
+            $"/api/receipts/{receiptId}/confirm",
+            new ConfirmReceiptRequest("工具", "monthly"));
+        Assert.Equal(HttpStatusCode.OK, confirmRes.StatusCode);
+        var confirmed = await confirmRes.Content.ReadFromJsonAsync<ConfirmReceiptResponse>();
+        Assert.NotNull(confirmed);
+        Assert.True(confirmed.MergedWithExisting);
+        Assert.Equal(300.00m, confirmed.Subscription.Amount);
+
+        var subs = await client.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(subs);
+        Assert.Single(subs);
+    }
 }

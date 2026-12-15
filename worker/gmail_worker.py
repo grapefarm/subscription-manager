@@ -231,6 +231,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.scan_gmail:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        )
         database_url = os.environ.get("DATABASE_URL")
         encryption_key = os.environ.get("GMAIL_TOKEN_ENCRYPTION_KEY")
         client_id = os.environ.get("GOOGLE_OAUTH_CLIENT_ID")
@@ -247,7 +251,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(
             f"Gmail scan complete: scanned={summary.scanned_users}, revoked={summary.revoked_users}, "
-            f"failed={summary.failed_users}, inserted={summary.inserted_receipts}, skipped={summary.skipped_receipts}."
+            f"failed={summary.failed_users}, inserted={summary.inserted_receipts}, "
+            f"skipped={summary.skipped_receipts}, bad_messages={summary.bad_messages}."
         )
         return 0
 
