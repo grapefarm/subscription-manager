@@ -1840,5 +1840,335 @@ def test_google_play_tw_order_date_label_parsed() -> None:
     assert billing_wins[0].billing_date == date(2026, 12, 2)
 
 
+def test_bare_dollar_currency_and_non_table_tw_google_play() -> None:
+    # 1. Traditional Chinese <div> item row $1,090.00 + Total $1,090.00 -> TWD + product name (not developer)
+    div_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年11月30日)",
+        body=(
+            "<div>您在 Google Play 向「SpaceXAI LLC」購買了訂閱方案。</div>"
+            "<div>訂單號碼：GPA.3386-1111-2222-33333</div>"
+            "<div>訂單日期：2026年11月30日</div>"
+            "<div>品項</div><div>價格</div>"
+            "<div>SuperGrok 方案</div><div>$1,090.00</div>"
+            "<div>總計</div><div>$1,090.00</div>"
+            "<div>付款方式：Visa-1234</div>"
+        ),
+        gmail_message_id="msg-gp-tw-div-1090",
+    )
+    assert len(div_recs) == 1
+    assert div_recs[0].currency == "TWD"
+    assert div_recs[0].amount == Decimal("1090.00")
+    assert div_recs[0].item_name == "SuperGrok 方案"
+    assert "SpaceXAI" not in div_recs[0].item_name
+
+    # 2. Traditional Chinese explanatory text only: 優惠價 ($1,090.00) -> 1090.00 TWD
+    promo_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年11月30日)",
+        body=(
+            "Google Play 感謝您 你在 Google Play 向「SpaceXAI LLC」購買了訂閱方案。"
+            "系統自動向你收取的新用戶 優惠價 ($1,090.00) 將於 2 個月後結束。"
+            "訂單日期：2026年11月30日"
+        ),
+        gmail_message_id="msg-gp-tw-promo-only",
+    )
+    assert len(promo_recs) == 1
+    assert promo_recs[0].amount == Decimal("1090.00")
+    assert promo_recs[0].currency == "TWD"
+    assert promo_recs[0].item_name == "Google Play"
+
+    # 3. Traditional Chinese <table> LINE貼圖超值方案 $165.00 -> 165.00 TWD
+    table_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年12月2日)",
+        body=(
+            "<p>訂單號碼：GPA.3386-7639-1801-55161..7</p>"
+            "<p>訂單日期：2026年12月2日</p>"
+            "<table><tr><td>LINE貼圖超值方案</td><td>$165.00</td></tr>"
+            "<tr><td>總計</td><td>$165.00</td></tr></table>"
+        ),
+        gmail_message_id="msg-gp-tw-table-165",
+    )
+    assert len(table_recs) == 1
+    assert table_recs[0].item_name == "LINE貼圖超值方案"
+    assert table_recs[0].amount == Decimal("165.00")
+    assert table_recs[0].currency == "TWD"
+
+    # 4. Same email with both NT$ and bare $ -> TWD
+    mixed_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body=(
+            "Order number: GPA.1111-2222-3333-44444\n"
+            "Billing date: 2026-12-02\n"
+            "Item: Spotify Premium NT$149\n"
+            "Total: $149.00"
+        ),
+        gmail_message_id="msg-gp-mixed-nt-bare",
+    )
+    assert len(mixed_recs) == 1
+    assert mixed_recs[0].currency == "TWD"
+    assert mixed_recs[0].amount == Decimal("149.00")
+
+    # 5. English email $5.99 / US$5.99 -> USD; Japanese email ¥360 -> JPY
+    en_bare_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.1\nBilling date: 2026-12-02\nItem: Duolingo Super $5.99",
+        gmail_message_id="msg-gp-en-bare-usd",
+    )
+    assert len(en_bare_recs) == 1
+    assert en_bare_recs[0].currency == "USD"
+    assert en_bare_recs[0].amount == Decimal("5.99")
+
+    en_us_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.2\nBilling date: 2026-12-02\nItem: Duolingo Super US$5.99",
+        gmail_message_id="msg-gp-en-us-usd",
+    )
+    assert len(en_us_recs) == 1
+    assert en_us_recs[0].currency == "USD"
+    assert en_us_recs[0].amount == Decimal("5.99")
+
+    jp_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Google Play のご注文領収書",
+        body="注文番号: GPA.3\n請求日: 2026-12-02\n項目: LINE スタンプ プレミアム ¥360",
+        gmail_message_id="msg-gp-jp-jpy",
+    )
+    assert len(jp_recs) == 1
+    assert jp_recs[0].currency == "JPY"
+    assert jp_recs[0].amount == Decimal("360.00")
+
+
+def test_bare_dollar_with_explicit_currency_suffix_uses_suffix() -> None:
+    recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Hello 王小明\nOrder GPA.4\nBilling date: 2026-12-02\nItem: Duolingo Super $5.99 USD",
+        gmail_message_id="msg-gp-dollar-usd-suffix-zh-name",
+    )
+    assert len(recs) == 1
+    assert recs[0].currency == "USD"
+    assert recs[0].amount == Decimal("5.99")
+
+
+def test_google_play_non_table_stops_at_total_and_ignores_promo_between_total_and_payment() -> None:
+    # div layout with promo text between 總計 and 付款方式 -> only 1 record
+    div_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年11月30日)",
+        body=(
+            "<div>您在 Google Play 向「SpaceXAI LLC」購買了訂閱方案。</div>"
+            "<div>訂單號碼：GPA.3386-1111-2222-44444</div>"
+            "<div>訂單日期：2026年11月30日</div>"
+            "<div>品項</div><div>價格</div>"
+            "<div>SuperGrok 方案</div><div>$1,090.00</div>"
+            "<div>總計：$1,090.00</div>"
+            "<div>系統自動向你收取的新用戶 優惠價 ($1,090.00) 將於 2 個月後結束。如未取消訂閱，費用會調整為 NT$1,090。</div>"
+            "<div>付款方式：Visa-1234</div>"
+        ),
+        gmail_message_id="msg-gp-div-promo-after-total",
+    )
+    assert len(div_recs) == 1
+    assert div_recs[0].item_name == "SuperGrok 方案"
+    assert div_recs[0].amount == Decimal("1090.00")
+    assert div_recs[0].currency == "TWD"
+
+    # plain-text layout with promo text between 總計 and 付款方式 -> only 1 record
+    txt_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年11月30日)",
+        body=(
+            "您在 Google Play 向「SpaceXAI LLC」購買了訂閱方案。\n"
+            "訂單號碼：GPA.3386-1111-2222-55555\n"
+            "訂單日期：2026年11月30日\n"
+            "品項 / 價格\n"
+            "SuperGrok 方案 $1,090.00\n"
+            "總計 $1,090.00\n"
+            "系統自動向你收取的新用戶 優惠價 ($1,090.00) 將於 2 個月後結束。\n"
+            "付款方式：Visa-1234"
+        ),
+        gmail_message_id="msg-gp-txt-promo-after-total",
+    )
+    assert len(txt_recs) == 1
+    assert txt_recs[0].item_name == "SuperGrok 方案"
+    assert txt_recs[0].amount == Decimal("1090.00")
+    assert txt_recs[0].currency == "TWD"
+
+
+def test_infer_bare_dollar_currency_subject_kana_and_cjk_ratio() -> None:
+    # English subject + body containing Chinese name "Hello 王小明" -> USD
+    en_name_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Hello 王小明\nOrder GPA.5\nBilling date: 2026-12-02\nItem: Duolingo Super $5.99",
+        gmail_message_id="msg-gp-en-subj-zh-name",
+    )
+    assert len(en_name_recs) == 1
+    assert en_name_recs[0].currency == "USD"
+    assert en_name_recs[0].amount == Decimal("5.99")
+
+    # English subject + English item containing "LINE貼圖" with bare $5.99 -> USD
+    en_item_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.6\nBilling date: 2026-12-02\nItem: LINE貼圖 $5.99",
+        gmail_message_id="msg-gp-en-subj-zh-item",
+    )
+    assert len(en_item_recs) == 1
+    assert en_item_recs[0].currency == "USD"
+    assert en_item_recs[0].amount == Decimal("5.99")
+
+    # Japanese email (with kana) and bare $9.99 -> USD; ¥360 -> JPY
+    jp_dollar_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Google Play のご注文領収書",
+        body="注文番号: GPA.7\n請求日: 2026-12-02\n項目: Duolingo Super $9.99",
+        gmail_message_id="msg-gp-jp-bare-usd",
+    )
+    assert len(jp_dollar_recs) == 1
+    assert jp_dollar_recs[0].currency == "USD"
+    assert jp_dollar_recs[0].amount == Decimal("9.99")
+
+    jp_yen_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Google Play のご注文領収書",
+        body="注文番号: GPA.8\n請求日: 2026-12-02\n項目: LINE スタンプ プレミアム ¥360",
+        gmail_message_id="msg-gp-jp-explicit-jpy",
+    )
+    assert len(jp_yen_recs) == 1
+    assert jp_yen_recs[0].currency == "JPY"
+    assert jp_yen_recs[0].amount == Decimal("360.00")
+
+    # Traditional Chinese subject Google Play $1,090.00 -> TWD
+    tw_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年11月30日)",
+        body="訂單日期：2026年11月30日\n<div>品項</div><div>價格</div><div>SuperGrok</div><div>$1,090.00</div><div>總計：$1,090.00</div>",
+        gmail_message_id="msg-gp-tw-subj-1090",
+    )
+    assert len(tw_recs) == 1
+    assert tw_recs[0].currency == "TWD"
+    assert tw_recs[0].amount == Decimal("1090.00")
+
+
+def test_bare_dollar_thousands_with_explicit_currency_suffix() -> None:
+    cases = [
+        ("Item: Plan A $1,090.00 USD", Decimal("1090.00"), "USD"),
+        ("Item: Plan B $1,090.00 TWD", Decimal("1090.00"), "TWD"),
+        ("Item: Plan C $1,090 TWD", Decimal("1090.00"), "TWD"),
+        ("Item: Plan D $1,234,567.00 USD", Decimal("1234567.00"), "USD"),
+    ]
+    for idx, (line, expected_amt, expected_cur) in enumerate(cases):
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=f"Order GPA.9{idx}\nBilling date: 2026-12-02\n{line}",
+            gmail_message_id=f"msg-gp-thousands-suffix-{idx}",
+        )
+        assert len(recs) == 1, f"Failed for {line}: {recs}"
+        assert recs[0].amount == expected_amt
+        assert recs[0].currency == expected_cur
+
+
+def test_infer_bare_dollar_currency_subject_first_priority() -> None:
+    # Traditional Chinese subject + body containing Japanese kana phrase -> TWD
+    tw_with_jp_body = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年11月30日)",
+        body=(
+            "ご利用ありがとうございます。\n"
+            "訂單日期：2026年11月30日\n"
+            "<div>品項</div><div>價格</div><div>SuperGrok</div><div>$1,090.00</div>"
+            "<div>總計：$1,090.00</div>"
+        ),
+        gmail_message_id="msg-gp-tw-subj-jp-body",
+    )
+    assert len(tw_with_jp_body) == 1
+    assert tw_with_jp_body[0].currency == "TWD"
+    assert tw_with_jp_body[0].amount == Decimal("1090.00")
+
+    # Kanji-only Japanese subject "領収書" / "Apple 領収書" -> USD for bare $
+    for idx, subj in enumerate(("領収書", "Apple 領収書")):
+        apple_jp = parse_email_by_sender(
+            sender="no_reply@email.apple.com",
+            subject=subj,
+            body="Billing date: 2026-12-02\nItem: iCloud+ $9.99",
+            gmail_message_id=f"msg-apple-jp-kanji-subj-{idx}",
+        )
+        assert len(apple_jp) == 1
+        assert apple_jp[0].currency == "USD"
+        assert apple_jp[0].amount == Decimal("9.99")
+
+    # Empty subject + body containing kana -> USD for bare $
+    empty_subj_jp = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="",
+        body="Google Play ご利用ありがとうございます。\n請求日: 2026-12-02\nItem: Duolingo Super $9.99",
+        gmail_message_id="msg-gp-empty-subj-jp-body",
+    )
+    assert len(empty_subj_jp) == 1
+    assert empty_subj_jp[0].currency == "USD"
+    assert empty_subj_jp[0].amount == Decimal("9.99")
+
+    # English subject containing a few Han chars must still be USD (ratio < 0.15)
+    en_subj_han_item = parse_email_by_sender(
+        sender="no_reply@email.apple.com",
+        subject="Your receipt for LINE貼圖",
+        body="Billing date: 2026-12-02\nItem: LINE貼圖 $5.99",
+        gmail_message_id="msg-apple-en-subj-han-item",
+    )
+    assert len(en_subj_han_item) == 1
+    assert en_subj_han_item[0].currency == "USD"
+
+    en_subj_han_name = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt from 王小明",
+        body="Order GPA.99\nBilling date: 2026-12-02\nItem: Duolingo Super $5.99",
+        gmail_message_id="msg-gp-en-subj-han-name",
+    )
+    assert len(en_subj_han_name) == 1
+    assert en_subj_han_name[0].currency == "USD"
+
+    # Traditional Chinese subjects remain TWD
+    apple_tw = parse_email_by_sender(
+        sender="no_reply@email.apple.com",
+        subject="來自 Apple 的收據",
+        body="扣款日：2026-12-02\nItem: iCloud+ $90.00",
+        gmail_message_id="msg-apple-tw-subj",
+    )
+    assert len(apple_tw) == 1
+    assert apple_tw[0].currency == "TWD"
+
+    gp_tw = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據",
+        body="訂單日期：2026年12月2日\nItem: SuperGrok $1,090.00",
+        gmail_message_id="msg-gp-tw-subj-mixed",
+    )
+    assert len(gp_tw) == 1
+    assert gp_tw[0].currency == "TWD"
+
+    # Short Traditional Chinese subjects with long English brand names -> TWD via TW keywords
+    short_tw_cases = [
+        ("YouTube <noreply@youtube.com>", "YouTube Premium 收據", "Billing date: 2026-12-02\nItem: YouTube Premium $199"),
+        ("Spotify <no-reply@spotify.com>", "Spotify Premium 收據", "Billing date: 2026-12-02\n$149"),
+        ("Google Play <googleplay-noreply@google.com>", "Google Play 收據", "Billing date: 2026-12-02\nItem: App $165"),
+        ("Google Play <googleplay-noreply@google.com>", "SpaceXAI LLC Grok 訂單", "Billing date: 2026-12-02\nItem: Grok $1,090"),
+    ]
+    for idx, (sender, subj, body) in enumerate(short_tw_cases):
+        recs = parse_email_by_sender(
+            sender=sender,
+            subject=subj,
+            body=body,
+            gmail_message_id=f"msg-short-tw-subj-{idx}",
+        )
+        assert len(recs) == 1, f"Failed for {subj}: {recs}"
+        assert recs[0].currency == "TWD"
+
+
 
 

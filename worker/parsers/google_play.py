@@ -18,6 +18,7 @@ from .base import (
     extract_html_table_cells,
     extract_labeled_item_tuples,
     html_to_text,
+    infer_bare_dollar_currency,
     infer_category_by_service,
     merge_same_item_records,
     normalize_labeled_item_name,
@@ -266,6 +267,93 @@ def _extract_table_item_candidates(raw_body: str) -> list[tuple[str, str, str]]:
     return candidates
 
 
+_NON_TABLE_ITEM_HEADER_SINGLE_RE = re.compile(
+    r"^(?:品項|項目|商品|item)\s*[/／\s]\s*(?:價格|金額|price|amount)$",
+    re.IGNORECASE,
+)
+_NON_TABLE_ITEM_COL_RE = re.compile(r"^(?:品項|項目|商品|item)$", re.IGNORECASE)
+_NON_TABLE_PRICE_COL_RE = re.compile(r"^(?:價格|金額|price|amount)$", re.IGNORECASE)
+_NON_TABLE_STOP_RE = re.compile(
+    r"^(?:總計|總金額|實付金額|合計|小計|付款方式|付款資訊|お支払い方法|訂單(?:編號)?|"
+    r"(?:grand\s+total|subtotal|total(?:\s+amount)?|amount\s+paid|payment\s+method|billing\s+date|order(?:\s+(?:id|number|no\.?))?)\b)",
+    re.IGNORECASE,
+)
+_DEVELOPER_PURCHASE_RE = re.compile(r"向\s*[「『\"].+?[」』\"]\s*購買")
+_SENTENCE_LIKE_ITEM_RE = re.compile(r"[。！？]|優惠價|將於|調整為|系統自動|新用戶")
+_MAX_NON_TABLE_ITEM_LEN = 80
+
+
+def _is_valid_non_table_item_name(name: str) -> bool:
+    return (
+        bool(name)
+        and len(name) <= _MAX_NON_TABLE_ITEM_LEN
+        and not SKIP_RECEIPT_ROW_RE.search(name)
+        and not _GARBAGE_ITEM_RE.match(name)
+        and not _DEVELOPER_PURCHASE_RE.search(name)
+        and not _SENTENCE_LIKE_ITEM_RE.search(name)
+    )
+
+
+def _extract_non_table_item_candidates(segmented_text: str) -> list[tuple[str, str, str]]:
+    """Extract (item_name, amount_text, full_text) from div/span/plain-text Google Play item sections."""
+    lines = [ln.strip() for ln in segmented_text.splitlines() if ln.strip()]
+    header_end: int | None = None
+    for i, line in enumerate(lines):
+        if _NON_TABLE_ITEM_HEADER_SINGLE_RE.match(line):
+            header_end = i + 1
+            break
+        if (
+            i + 1 < len(lines)
+            and _NON_TABLE_ITEM_COL_RE.match(line)
+            and _NON_TABLE_PRICE_COL_RE.match(lines[i + 1])
+        ):
+            header_end = i + 2
+            break
+
+    if header_end is None:
+        return []
+
+    amount_re = re.compile(rf"({_CURRENCY_TOKEN})", re.IGNORECASE)
+    candidates: list[tuple[str, str, str]] = []
+    idx = header_end
+    while idx < len(lines):
+        line = lines[idx]
+        if _NON_TABLE_STOP_RE.match(line):
+            break
+
+        if SKIP_RECEIPT_ROW_RE.search(line):
+            if not amount_re.search(line) and idx + 1 < len(lines) and amount_re.match(lines[idx + 1]):
+                idx += 2
+            else:
+                idx += 1
+            continue
+
+        amt_match = amount_re.search(line)
+        if amt_match:
+            raw_name = line[: amt_match.start()].strip(" -:|：")
+            if _is_valid_non_table_item_name(raw_name):
+                truncated = truncate_labeled_item_text(raw_name)
+                if _is_valid_non_table_item_name(truncated):
+                    candidates.append((truncated, amt_match.group(1), line))
+            idx += 1
+            continue
+
+        if idx + 1 < len(lines):
+            next_amt = re.match(rf"^\s*({_CURRENCY_TOKEN})", lines[idx + 1], re.IGNORECASE)
+            if next_amt:
+                raw_name = line.strip(" -:|：")
+                if _is_valid_non_table_item_name(raw_name):
+                    truncated = truncate_labeled_item_text(raw_name)
+                    if _is_valid_non_table_item_name(truncated):
+                        candidates.append((truncated, next_amt.group(1), f"{line} {lines[idx + 1]}"))
+                        idx += 2
+                        continue
+
+        idx += 1
+
+    return candidates
+
+
 def parse_google_play_email(
     *,
     sender: str,
@@ -302,14 +390,19 @@ def parse_google_play_email(
     if not item_tuples:
         item_tuples = _extract_table_item_candidates(body)
 
+    if not item_tuples:
+        item_tuples = _extract_non_table_item_candidates(segmented_for_items)
+
     if has_item_label and not item_tuples and not valid_labeled_names:
         return []
+
+    bare_dollar_currency = infer_bare_dollar_currency(combined, subject=clean_subject)
 
     if item_tuples:
         records: list[ParsedReceiptRecord] = []
         details_by_key: dict[str, list[str]] = {}
         for raw_item, amount_text, full_text in item_tuples:
-            amt_cur = _match_currency_amount(amount_text)
+            amt_cur = _match_currency_amount(amount_text, bare_dollar_currency=bare_dollar_currency)
             if amt_cur is None:
                 continue
             item_name = _normalize_item_name(raw_item)
@@ -337,7 +430,7 @@ def parse_google_play_email(
         if records:
             return merge_same_item_records(records, details_by_key)
 
-    amount_currency = extract_amount_and_currency(combined)
+    amount_currency = extract_amount_and_currency(combined, bare_dollar_currency=bare_dollar_currency)
     if amount_currency is None:
         return []
 

@@ -17,6 +17,7 @@ from .base import (
     extract_html_table_cells,
     extract_labeled_item_tuples,
     html_to_text,
+    infer_bare_dollar_currency,
     infer_category_by_service,
     merge_same_item_records,
     normalize_labeled_item_name,
@@ -144,11 +145,13 @@ def parse_apple_email(
     if has_item_label and not item_tuples and not valid_labeled_names:
         return []
 
+    bare_dollar_currency = infer_bare_dollar_currency(combined, subject=clean_subject)
+
     if item_tuples:
         records: list[ParsedReceiptRecord] = []
         details_by_key: dict[str, list[str]] = {}
         for raw_item, amount_text, full_text in item_tuples:
-            amt_cur = _match_currency_amount(amount_text)
+            amt_cur = _match_currency_amount(amount_text, bare_dollar_currency=bare_dollar_currency)
             if amt_cur is None:
                 continue
             item_name = _normalize_apple_item_name(raw_item)
@@ -177,7 +180,7 @@ def parse_apple_email(
         if records:
             return merge_same_item_records(records, details_by_key)
 
-    amount_currency = extract_amount_and_currency(combined)
+    amount_currency = extract_amount_and_currency(combined, bare_dollar_currency=bare_dollar_currency)
     if amount_currency is None:
         return []
 

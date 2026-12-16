@@ -275,8 +275,8 @@ class ParsedReceiptRecord:
 
 _CURRENCY_TOKEN = (
     r"(?:"
-    r"(?:NT\$|TWD|US\$|USD|JPY|EUR|¥|￥|\$|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?"
-    r"|[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*(?:TWD|USD|JPY|EUR)\b"
+    r"(?:NT\$|TWD|US\$|USD|JPY|EUR|¥|￥|\$|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?(?:\s*(?:TWD|USD|JPY|EUR\b|円))?"
+    r"|[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*(?:TWD|USD|JPY|EUR\b|円)"
     r")"
 )
 _TOTAL_AMOUNT_RE = re.compile(
@@ -287,11 +287,16 @@ _TOTAL_AMOUNT_RE = re.compile(
 _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("TWD", re.compile(r"(?:NT\$|TWD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
     ("JPY", re.compile(r"(?:¥|￥|JPY)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
-    ("USD", re.compile(r"(?:US\$|USD|\$)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
+    ("USD", re.compile(r"(?:US\$|USD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
     ("EUR", re.compile(r"(?:€|EUR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
 )
+_BARE_DOLLAR_RE = re.compile(
+    r"(?<![A-Za-z])\$(?!\s*[-/]\d|\s*年)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"
+    r"(?![,\d]|\.\d|\s*[-/]\d|\s*年|\s*(?:TWD|USD|JPY|EUR\b|円))",
+    re.IGNORECASE,
+)
 _TRAILING_CURRENCY_RE = re.compile(
-    r"(?<![\d/\-.])([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(TWD|USD|JPY|EUR)\b(?!\s*[-/]\d|\s*年)",
+    r"(?<![\d/\-.])([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(TWD|USD|JPY|EUR\b|円)(?!\s*[-/]\d|\s*年)",
     re.IGNORECASE,
 )
 _MONTH_BEFORE_YEAR_RE = re.compile(
@@ -302,7 +307,43 @@ _MONTH_BEFORE_YEAR_RE = re.compile(
 )
 
 
-def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
+_BARE_DOLLAR_CJK_RATIO_THRESHOLD = 0.15
+_KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
+_CJK_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+_TW_SUBJECT_KEYWORDS_RE = re.compile(r"(?:收據|訂單|帳單|付款|訂閱|扣款|發票|年繳|月繳)")
+
+
+def _cjk_ratio_currency(segment: str) -> str | None:
+    cjk_count = len(_CJK_HAN_RE.findall(segment))
+    latin_count = len(re.findall(r"[A-Za-z]", segment))
+    total = cjk_count + latin_count
+    if total == 0:
+        return None
+    return "TWD" if (cjk_count / total) >= _BARE_DOLLAR_CJK_RATIO_THRESHOLD else "USD"
+
+
+def infer_bare_dollar_currency(text: str, *, subject: str = "") -> str:
+    """Resolve bare '$' currency per SPEC:347 (NT$/TWD -> TWD; subject JP/CJK-ratio; else body kana/CJK-ratio)."""
+    if re.search(r"NT\$|\bTWD\b", text, re.IGNORECASE):
+        return "TWD"
+    if subject:
+        if _KANA_RE.search(subject) or "領収書" in subject:
+            return "USD"
+        if _TW_SUBJECT_KEYWORDS_RE.search(subject):
+            return "TWD"
+        subj_currency = _cjk_ratio_currency(subject)
+        if subj_currency is not None:
+            return subj_currency
+    if _KANA_RE.search(text):
+        return "USD"
+    body_currency = _cjk_ratio_currency(text)
+    if body_currency is not None:
+        return body_currency
+    return "TWD"
+
+
+def _match_currency_amount(text: str, *, bare_dollar_currency: str | None = None) -> tuple[Decimal, str] | None:
+    resolved_bare_currency = bare_dollar_currency or infer_bare_dollar_currency(text)
     candidates: list[tuple[int, Decimal, str]] = []
 
     for currency, pattern in _CURRENCY_PATTERNS:
@@ -316,13 +357,24 @@ def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
                 candidates.append((match.start(), value, currency))
                 break
 
+    for match in _BARE_DOLLAR_RE.finditer(text):
+        raw_number = match.group(1).replace(",", "")
+        try:
+            value = Decimal(raw_number).quantize(Decimal("0.01"))
+        except InvalidOperation:
+            continue
+        if MIN_AMOUNT <= value <= MAX_AMOUNT:
+            candidates.append((match.start(), value, resolved_bare_currency))
+            break
+
     for trailing in _TRAILING_CURRENCY_RE.finditer(text):
         raw_number = trailing.group(1).replace(",", "")
         if re.fullmatch(r"(?:19|20)\d{2}", raw_number) and _MONTH_BEFORE_YEAR_RE.search(
             text[: trailing.start()]
         ):
             continue
-        currency = trailing.group(2).upper()
+        raw_cur = trailing.group(2).upper()
+        currency = "JPY" if raw_cur == "円" else raw_cur
         try:
             value = Decimal(raw_number).quantize(Decimal("0.01"))
             if MIN_AMOUNT <= value <= MAX_AMOUNT:
@@ -338,13 +390,16 @@ def _match_currency_amount(text: str) -> tuple[Decimal, str] | None:
     return best_value, best_currency
 
 
-def extract_amount_and_currency(text: str) -> tuple[Decimal, str] | None:
+def extract_amount_and_currency(
+    text: str, *, bare_dollar_currency: str | None = None, subject: str = ""
+) -> tuple[Decimal, str] | None:
     """Extract billing amount as Decimal and 3-letter ISO currency code, prioritizing Total."""
+    resolved_bare_currency = bare_dollar_currency or infer_bare_dollar_currency(text, subject=subject)
     for total_match in _TOTAL_AMOUNT_RE.finditer(text):
-        parsed = _match_currency_amount(total_match.group(1))
+        parsed = _match_currency_amount(total_match.group(1), bare_dollar_currency=resolved_bare_currency)
         if parsed is not None:
             return parsed
-    return _match_currency_amount(text)
+    return _match_currency_amount(text, bare_dollar_currency=resolved_bare_currency)
 
 
 def extract_cycle(text: str, default: str = "monthly") -> str:
