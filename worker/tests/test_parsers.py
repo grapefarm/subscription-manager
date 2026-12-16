@@ -2152,6 +2152,23 @@ def test_infer_bare_dollar_currency_subject_first_priority() -> None:
     assert len(gp_tw) == 1
     assert gp_tw[0].currency == "TWD"
 
+    # Short Traditional Chinese subjects with long English brand names -> TWD via TW keywords
+    short_tw_cases = [
+        ("YouTube <noreply@youtube.com>", "YouTube Premium 收據", "Billing date: 2026-12-02\nItem: YouTube Premium $199"),
+        ("Spotify <no-reply@spotify.com>", "Spotify Premium 收據", "Billing date: 2026-12-02\n$149"),
+        ("Google Play <googleplay-noreply@google.com>", "Google Play 收據", "Billing date: 2026-12-02\nItem: App $165"),
+        ("Google Play <googleplay-noreply@google.com>", "SpaceXAI LLC Grok 訂單", "Billing date: 2026-12-02\nItem: Grok $1,090"),
+    ]
+    for idx, (sender, subj, body) in enumerate(short_tw_cases):
+        recs = parse_email_by_sender(
+            sender=sender,
+            subject=subj,
+            body=body,
+            gmail_message_id=f"msg-short-tw-subj-{idx}",
+        )
+        assert len(recs) == 1, f"Failed for {subj}: {recs}"
+        assert recs[0].currency == "TWD"
+
 
 
 

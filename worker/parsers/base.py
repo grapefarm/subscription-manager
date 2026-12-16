@@ -310,6 +310,7 @@ _MONTH_BEFORE_YEAR_RE = re.compile(
 _BARE_DOLLAR_CJK_RATIO_THRESHOLD = 0.15
 _KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
 _CJK_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+_TW_SUBJECT_KEYWORDS_RE = re.compile(r"(?:收據|訂單|帳單|付款|訂閱|扣款|發票|年繳|月繳)")
 
 
 def _cjk_ratio_currency(segment: str) -> str | None:
@@ -328,6 +329,8 @@ def infer_bare_dollar_currency(text: str, *, subject: str = "") -> str:
     if subject:
         if _KANA_RE.search(subject) or "領収書" in subject:
             return "USD"
+        if _TW_SUBJECT_KEYWORDS_RE.search(subject):
+            return "TWD"
         subj_currency = _cjk_ratio_currency(subject)
         if subj_currency is not None:
             return subj_currency
