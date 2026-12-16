@@ -1829,6 +1829,16 @@ def test_google_play_tw_order_date_label_parsed() -> None:
     assert recs[0].amount == Decimal("80.00")
     assert recs[0].billing_date == date(2026, 12, 2)
 
+    # Subject order date must NOT override explicit Billing date in body
+    billing_wins = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年11月16日)",
+        body="Item: LINE貼圖超值方案 NT$80. Billing date: 2026-12-02.",
+        gmail_message_id="msg-gp-tw-billing-over-order",
+    )
+    assert len(billing_wins) == 1
+    assert billing_wins[0].billing_date == date(2026, 12, 2)
+
 
 
 
