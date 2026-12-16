@@ -73,6 +73,11 @@ def test_five_provider_queries_contain_newer_than_35d() -> None:
         queries["youtube"]
         == "from:youtube.com subject:(receipt OR payment OR subscription OR Premium OR 收據 OR 付款 OR 訂閱) newer_than:35d"
     )
+    assert "收據" in queries["google_play"] and "訂單" in queries["google_play"]
+    assert (
+        queries["apple"]
+        == "from:no_reply@email.apple.com subject:((Your receipt from Apple) OR 收據 OR 領収書) newer_than:35d"
+    )
 
 
 def test_gmail_scan_five_providers_dedup_refresh_invalid_grant_demo_exclusion_and_safe_logs(
@@ -571,3 +576,31 @@ def test_token_persisted_immediately_after_refresh_even_when_gmail_list_fails(
     assert decrypt_refresh_token(refreshed_writes[0][1], user_ok, TEST_KEY_B64) == "1//rotated-rt"
     assert refreshed_writes[0][2] is not None
     assert last_scanned_writes == []
+
+
+def test_scan_gmail_cli_returns_nonzero_when_all_users_fail_and_quiets_httpx_logger(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import gmail_worker
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    monkeypatch.setenv("GMAIL_TOKEN_ENCRYPTION_KEY", TEST_KEY_B64)
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "cid")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "csec")
+    monkeypatch.setattr(
+        gmail_worker,
+        "scan_all_active_users",
+        lambda **_kw: gmail_worker.GmailScanSummary(
+            scanned_users=0,
+            revoked_users=0,
+            failed_users=1,
+            inserted_receipts=0,
+            skipped_receipts=0,
+            bad_messages=0,
+        ),
+    )
+
+    exit_code = gmail_worker.main(["--scan-gmail"])
+    assert exit_code == 1
+    assert logging.getLogger("httpx").level == logging.WARNING
+    assert logging.getLogger("httpcore").level == logging.WARNING

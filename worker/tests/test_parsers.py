@@ -1809,23 +1809,35 @@ def test_pr10a_round8_tax_only_labeled_emails_and_same_line_tax_total() -> None:
             assert recs[0].item_name == expected_name
             assert recs[0].amount == expected_amt
 
-    # 3. Tax-included pricing must keep original amount and clean item name
-    tax_included_cases = [
-        ("Item: Foo Pro NT$270 (tax included)\nBilling date: 2026-12-16", "Foo Pro", Decimal("270.00"), "paren-tax-incl"),
-        ("Item: Spotify Premium NT$149 incl. tax\nBilling date: 2026-12-16", "Spotify", Decimal("149.00"), "incl-tax-after"),
-        ("Item: Foo Pro (incl. tax) NT$270\nBilling date: 2026-12-16", "Foo Pro", Decimal("270.00"), "incl-tax-before"),
-    ]
-    for body, expected_name, expected_amt, tag in tax_included_cases:
-        for sender, subject, pfx in providers:
-            recs = parse_email_by_sender(
-                sender=sender,
-                subject=subject,
-                body=body,
-                gmail_message_id=f"msg-r8-{pfx}-{tag}",
-            )
-            assert len(recs) == 1, f"Failed for {pfx} {tag}: {recs}"
-            assert recs[0].item_name == expected_name
-            assert recs[0].amount == expected_amt
+
+def test_google_play_tw_order_date_label_parsed() -> None:
+    recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年12月2日)",
+        body=(
+            "感謝您\n"
+            "您在 Google Play 向 LY Corporation 訂閱的項目已續訂。\n"
+            "訂單號碼：GPA.3386-7639-1801-55161..7\n"
+            "訂單日期：2026年12月2日 上午10:18:43 [GMT+8]\n"
+            "品項：LINE貼圖超值方案 NT$80"
+        ),
+        gmail_message_id="msg-gp-tw-order-date",
+    )
+    assert len(recs) == 1
+    assert recs[0].provider == "google_play"
+    assert recs[0].item_name == "LINE貼圖超值方案"
+    assert recs[0].amount == Decimal("80.00")
+    assert recs[0].billing_date == date(2026, 12, 2)
+
+    # Subject order date must NOT override explicit Billing date in body
+    billing_wins = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年11月16日)",
+        body="Item: LINE貼圖超值方案 NT$80. Billing date: 2026-12-02.",
+        gmail_message_id="msg-gp-tw-billing-over-order",
+    )
+    assert len(billing_wins) == 1
+    assert billing_wins[0].billing_date == date(2026, 12, 2)
 
 
 

@@ -373,6 +373,10 @@ _BILLING_LABEL_RE = re.compile(
     rf"(?:billing\s+date|扣款日(?:期)?|請求日)\s*[:：]?\s*({_DATE_FRAGMENT})",
     re.IGNORECASE,
 )
+_ORDER_DATE_LABEL_RE = re.compile(
+    rf"(?:訂單日期|下單日期)\s*[:：]?\s*({_DATE_FRAGMENT})",
+    re.IGNORECASE,
+)
 _ANY_DATE_RE = re.compile(_DATE_FRAGMENT, re.IGNORECASE)
 
 _NUMERIC_DATE_RE = re.compile(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$")
@@ -435,6 +439,15 @@ def extract_billing_dates(
         if parsed is not None:
             billing_date = parsed
             break
+
+    if billing_date is None:
+        for match in _ORDER_DATE_LABEL_RE.finditer(text):
+            if _overlaps(match.span(), next_spans):
+                continue
+            parsed = _parse_date_fragment(match.group(1))
+            if parsed is not None:
+                billing_date = parsed
+                break
 
     if billing_date is None:
         for match in _ANY_DATE_RE.finditer(text):

@@ -21,8 +21,8 @@ FIVE_PROVIDER_QUERIES: tuple[tuple[str, str], ...] = (
     ("netflix", "from:netflix.com subject:(payment OR receipt OR 付款) newer_than:35d"),
     ("spotify", "from:spotify.com subject:(receipt OR 收據) newer_than:35d"),
     ("youtube", "from:youtube.com subject:(receipt OR payment OR subscription OR Premium OR 收據 OR 付款 OR 訂閱) newer_than:35d"),
-    ("google_play", "from:googleplay-noreply@google.com subject:(receipt OR order) newer_than:35d"),
-    ("apple", "from:no_reply@email.apple.com subject:(Your receipt from Apple) newer_than:35d"),
+    ("google_play", "from:googleplay-noreply@google.com subject:(receipt OR order OR 收據 OR 訂單 OR 領収書 OR ご注文) newer_than:35d"),
+    ("apple", "from:no_reply@email.apple.com subject:((Your receipt from Apple) OR 收據 OR 領収書) newer_than:35d"),
 )
 
 

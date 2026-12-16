@@ -235,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+        logging.getLogger("httpcore").setLevel(logging.WARNING)
         database_url = os.environ.get("DATABASE_URL")
         encryption_key = os.environ.get("GMAIL_TOKEN_ENCRYPTION_KEY")
         client_id = os.environ.get("GOOGLE_OAUTH_CLIENT_ID")
@@ -254,6 +256,8 @@ def main(argv: list[str] | None = None) -> int:
             f"failed={summary.failed_users}, inserted={summary.inserted_receipts}, "
             f"skipped={summary.skipped_receipts}, bad_messages={summary.bad_messages}."
         )
+        if summary.failed_users > 0 and summary.scanned_users == 0:
+            return 1
         return 0
 
     if not args.user_id or not args.input_json:
