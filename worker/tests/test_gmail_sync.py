@@ -74,7 +74,10 @@ def test_five_provider_queries_contain_newer_than_35d() -> None:
         == "from:youtube.com subject:(receipt OR payment OR subscription OR Premium OR 收據 OR 付款 OR 訂閱) newer_than:35d"
     )
     assert "收據" in queries["google_play"] and "訂單" in queries["google_play"]
-    assert "收據" in queries["apple"] and "領収書" in queries["apple"]
+    assert (
+        queries["apple"]
+        == "from:no_reply@email.apple.com subject:((Your receipt from Apple) OR 收據 OR 領収書) newer_than:35d"
+    )
 
 
 def test_gmail_scan_five_providers_dedup_refresh_invalid_grant_demo_exclusion_and_safe_logs(
