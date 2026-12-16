@@ -313,16 +313,18 @@ _CJK_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 def infer_bare_dollar_currency(text: str, *, subject: str = "") -> str:
-    """Resolve bare '$' currency per SPEC:347 (NT$/TWD -> TWD; kana -> USD; subject lang; else body CJK ratio)."""
+    """Resolve bare '$' currency per SPEC:347 (NT$/TWD -> TWD; subject JP/TW/EN; else body kana/CJK ratio)."""
     if re.search(r"NT\$|\bTWD\b", text, re.IGNORECASE):
         return "TWD"
-    if _KANA_RE.search(text):
-        return "USD"
     if subject:
+        if _KANA_RE.search(subject) or "領収書" in subject:
+            return "USD"
         if _CJK_HAN_RE.search(subject):
             return "TWD"
         if re.search(r"[A-Za-z]", subject):
             return "USD"
+    if _KANA_RE.search(text):
+        return "USD"
     cjk_count = len(_CJK_HAN_RE.findall(text))
     latin_count = len(re.findall(r"[A-Za-z]", text))
     total = cjk_count + latin_count

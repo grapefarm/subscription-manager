@@ -2074,5 +2074,46 @@ def test_bare_dollar_thousands_with_explicit_currency_suffix() -> None:
         assert recs[0].currency == expected_cur
 
 
+def test_infer_bare_dollar_currency_subject_first_priority() -> None:
+    # Traditional Chinese subject + body containing Japanese kana phrase -> TWD
+    tw_with_jp_body = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年11月30日)",
+        body=(
+            "ご利用ありがとうございます。\n"
+            "訂單日期：2026年11月30日\n"
+            "<div>品項</div><div>價格</div><div>SuperGrok</div><div>$1,090.00</div>"
+            "<div>總計：$1,090.00</div>"
+        ),
+        gmail_message_id="msg-gp-tw-subj-jp-body",
+    )
+    assert len(tw_with_jp_body) == 1
+    assert tw_with_jp_body[0].currency == "TWD"
+    assert tw_with_jp_body[0].amount == Decimal("1090.00")
+
+    # Kanji-only Japanese subject "領収書" / "Apple 領収書" -> USD for bare $
+    for idx, subj in enumerate(("領収書", "Apple 領収書")):
+        apple_jp = parse_email_by_sender(
+            sender="no_reply@email.apple.com",
+            subject=subj,
+            body="Billing date: 2026-12-02\nItem: iCloud+ $9.99",
+            gmail_message_id=f"msg-apple-jp-kanji-subj-{idx}",
+        )
+        assert len(apple_jp) == 1
+        assert apple_jp[0].currency == "USD"
+        assert apple_jp[0].amount == Decimal("9.99")
+
+    # Empty subject + body containing kana -> USD for bare $
+    empty_subj_jp = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="",
+        body="Google Play ご利用ありがとうございます。\n請求日: 2026-12-02\nItem: Duolingo Super $9.99",
+        gmail_message_id="msg-gp-empty-subj-jp-body",
+    )
+    assert len(empty_subj_jp) == 1
+    assert empty_subj_jp[0].currency == "USD"
+    assert empty_subj_jp[0].amount == Decimal("9.99")
+
+
 
 
