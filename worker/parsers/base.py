@@ -370,7 +370,7 @@ _NEXT_BILLING_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 _BILLING_LABEL_RE = re.compile(
-    rf"(?:billing\s+date|扣款日(?:期)?|請求日)\s*[:：]?\s*({_DATE_FRAGMENT})",
+    rf"(?:billing\s+date|扣款日(?:期)?|請求日|訂單日期|下單日期)\s*[:：]?\s*({_DATE_FRAGMENT})",
     re.IGNORECASE,
 )
 _ANY_DATE_RE = re.compile(_DATE_FRAGMENT, re.IGNORECASE)
