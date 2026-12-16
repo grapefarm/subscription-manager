@@ -1955,5 +1955,49 @@ def test_bare_dollar_with_explicit_currency_suffix_uses_suffix() -> None:
     assert recs[0].amount == Decimal("5.99")
 
 
+def test_google_play_non_table_stops_at_total_and_ignores_promo_between_total_and_payment() -> None:
+    # div layout with promo text between 總計 and 付款方式 -> only 1 record
+    div_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年11月30日)",
+        body=(
+            "<div>您在 Google Play 向「SpaceXAI LLC」購買了訂閱方案。</div>"
+            "<div>訂單號碼：GPA.3386-1111-2222-44444</div>"
+            "<div>訂單日期：2026年11月30日</div>"
+            "<div>品項</div><div>價格</div>"
+            "<div>SuperGrok 方案</div><div>$1,090.00</div>"
+            "<div>總計：$1,090.00</div>"
+            "<div>系統自動向你收取的新用戶 優惠價 ($1,090.00) 將於 2 個月後結束。如未取消訂閱，費用會調整為 NT$1,090。</div>"
+            "<div>付款方式：Visa-1234</div>"
+        ),
+        gmail_message_id="msg-gp-div-promo-after-total",
+    )
+    assert len(div_recs) == 1
+    assert div_recs[0].item_name == "SuperGrok 方案"
+    assert div_recs[0].amount == Decimal("1090.00")
+    assert div_recs[0].currency == "TWD"
+
+    # plain-text layout with promo text between 總計 and 付款方式 -> only 1 record
+    txt_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據 (下單日期：2026年11月30日)",
+        body=(
+            "您在 Google Play 向「SpaceXAI LLC」購買了訂閱方案。\n"
+            "訂單號碼：GPA.3386-1111-2222-55555\n"
+            "訂單日期：2026年11月30日\n"
+            "品項 / 價格\n"
+            "SuperGrok 方案 $1,090.00\n"
+            "總計 $1,090.00\n"
+            "系統自動向你收取的新用戶 優惠價 ($1,090.00) 將於 2 個月後結束。\n"
+            "付款方式：Visa-1234"
+        ),
+        gmail_message_id="msg-gp-txt-promo-after-total",
+    )
+    assert len(txt_recs) == 1
+    assert txt_recs[0].item_name == "SuperGrok 方案"
+    assert txt_recs[0].amount == Decimal("1090.00")
+    assert txt_recs[0].currency == "TWD"
+
+
 
 

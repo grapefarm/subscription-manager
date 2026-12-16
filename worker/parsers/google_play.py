@@ -274,10 +274,24 @@ _NON_TABLE_ITEM_HEADER_SINGLE_RE = re.compile(
 _NON_TABLE_ITEM_COL_RE = re.compile(r"^(?:品項|項目|商品|item)$", re.IGNORECASE)
 _NON_TABLE_PRICE_COL_RE = re.compile(r"^(?:價格|金額|price|amount)$", re.IGNORECASE)
 _NON_TABLE_STOP_RE = re.compile(
-    r"^(?:付款方式|付款資訊|お支払い方法|payment\s+method|billing\s+date|order(?:\s+(?:id|number|no\.?))?|訂單(?:編號)?)\b",
+    r"^(?:總計|總金額|實付金額|合計|小計|付款方式|付款資訊|お支払い方法|訂單(?:編號)?|"
+    r"(?:grand\s+total|subtotal|total(?:\s+amount)?|amount\s+paid|payment\s+method|billing\s+date|order(?:\s+(?:id|number|no\.?))?)\b)",
     re.IGNORECASE,
 )
 _DEVELOPER_PURCHASE_RE = re.compile(r"向\s*[「『\"].+?[」』\"]\s*購買")
+_SENTENCE_LIKE_ITEM_RE = re.compile(r"[。！？]|優惠價|將於|調整為|系統自動|新用戶")
+_MAX_NON_TABLE_ITEM_LEN = 80
+
+
+def _is_valid_non_table_item_name(name: str) -> bool:
+    return (
+        bool(name)
+        and len(name) <= _MAX_NON_TABLE_ITEM_LEN
+        and not SKIP_RECEIPT_ROW_RE.search(name)
+        and not _GARBAGE_ITEM_RE.match(name)
+        and not _DEVELOPER_PURCHASE_RE.search(name)
+        and not _SENTENCE_LIKE_ITEM_RE.search(name)
+    )
 
 
 def _extract_non_table_item_candidates(segmented_text: str) -> list[tuple[str, str, str]]:
@@ -317,14 +331,9 @@ def _extract_non_table_item_candidates(segmented_text: str) -> list[tuple[str, s
         amt_match = amount_re.search(line)
         if amt_match:
             raw_name = line[: amt_match.start()].strip(" -:|：")
-            if (
-                raw_name
-                and not SKIP_RECEIPT_ROW_RE.search(raw_name)
-                and not _GARBAGE_ITEM_RE.match(raw_name)
-                and not _DEVELOPER_PURCHASE_RE.search(raw_name)
-            ):
+            if _is_valid_non_table_item_name(raw_name):
                 truncated = truncate_labeled_item_text(raw_name)
-                if truncated and not SKIP_RECEIPT_ROW_RE.search(truncated):
+                if _is_valid_non_table_item_name(truncated):
                     candidates.append((truncated, amt_match.group(1), line))
             idx += 1
             continue
@@ -333,14 +342,9 @@ def _extract_non_table_item_candidates(segmented_text: str) -> list[tuple[str, s
             next_amt = re.match(rf"^\s*({_CURRENCY_TOKEN})", lines[idx + 1], re.IGNORECASE)
             if next_amt:
                 raw_name = line.strip(" -:|：")
-                if (
-                    raw_name
-                    and not SKIP_RECEIPT_ROW_RE.search(raw_name)
-                    and not _GARBAGE_ITEM_RE.match(raw_name)
-                    and not _DEVELOPER_PURCHASE_RE.search(raw_name)
-                ):
+                if _is_valid_non_table_item_name(raw_name):
                     truncated = truncate_labeled_item_text(raw_name)
-                    if truncated and not SKIP_RECEIPT_ROW_RE.search(truncated):
+                    if _is_valid_non_table_item_name(truncated):
                         candidates.append((truncated, next_amt.group(1), f"{line} {lines[idx + 1]}"))
                         idx += 2
                         continue
