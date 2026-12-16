@@ -145,7 +145,7 @@ def parse_apple_email(
     if has_item_label and not item_tuples and not valid_labeled_names:
         return []
 
-    bare_dollar_currency = infer_bare_dollar_currency(combined)
+    bare_dollar_currency = infer_bare_dollar_currency(combined, subject=clean_subject)
 
     if item_tuples:
         records: list[ParsedReceiptRecord] = []
@@ -180,7 +180,7 @@ def parse_apple_email(
         if records:
             return merge_same_item_records(records, details_by_key)
 
-    amount_currency = extract_amount_and_currency(combined)
+    amount_currency = extract_amount_and_currency(combined, bare_dollar_currency=bare_dollar_currency)
     if amount_currency is None:
         return []
 

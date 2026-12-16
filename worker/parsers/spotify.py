@@ -35,7 +35,7 @@ def parse_spotify_email(
     if not _SPOTIFY_KEYWORDS.search(combined):
         return []
 
-    amount_currency = extract_amount_and_currency(combined)
+    amount_currency = extract_amount_and_currency(combined, subject=clean_subject)
     if amount_currency is None:
         return []
 

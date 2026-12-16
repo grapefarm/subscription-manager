@@ -307,15 +307,28 @@ _MONTH_BEFORE_YEAR_RE = re.compile(
 )
 
 
-def infer_bare_dollar_currency(text: str) -> str:
-    """Resolve bare '$' currency from full email text (explicit NT$/TWD or CJK -> TWD, English -> USD, fallback -> TWD)."""
+_BARE_DOLLAR_CJK_RATIO_THRESHOLD = 0.15
+_KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
+_CJK_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def infer_bare_dollar_currency(text: str, *, subject: str = "") -> str:
+    """Resolve bare '$' currency per SPEC:347 (NT$/TWD -> TWD; kana -> USD; subject lang; else body CJK ratio)."""
     if re.search(r"NT\$|\bTWD\b", text, re.IGNORECASE):
         return "TWD"
-    if re.search(r"[\u4e00-\u9fff]", text):
-        return "TWD"
-    if re.search(r"[A-Za-z]", text):
+    if _KANA_RE.search(text):
         return "USD"
-    return "TWD"
+    if subject:
+        if _CJK_HAN_RE.search(subject):
+            return "TWD"
+        if re.search(r"[A-Za-z]", subject):
+            return "USD"
+    cjk_count = len(_CJK_HAN_RE.findall(text))
+    latin_count = len(re.findall(r"[A-Za-z]", text))
+    total = cjk_count + latin_count
+    if total == 0:
+        return "TWD"
+    return "TWD" if (cjk_count / total) >= _BARE_DOLLAR_CJK_RATIO_THRESHOLD else "USD"
 
 
 def _match_currency_amount(text: str, *, bare_dollar_currency: str | None = None) -> tuple[Decimal, str] | None:
@@ -366,9 +379,11 @@ def _match_currency_amount(text: str, *, bare_dollar_currency: str | None = None
     return best_value, best_currency
 
 
-def extract_amount_and_currency(text: str, *, bare_dollar_currency: str | None = None) -> tuple[Decimal, str] | None:
+def extract_amount_and_currency(
+    text: str, *, bare_dollar_currency: str | None = None, subject: str = ""
+) -> tuple[Decimal, str] | None:
     """Extract billing amount as Decimal and 3-letter ISO currency code, prioritizing Total."""
-    resolved_bare_currency = bare_dollar_currency or infer_bare_dollar_currency(text)
+    resolved_bare_currency = bare_dollar_currency or infer_bare_dollar_currency(text, subject=subject)
     for total_match in _TOTAL_AMOUNT_RE.finditer(text):
         parsed = _match_currency_amount(total_match.group(1), bare_dollar_currency=resolved_bare_currency)
         if parsed is not None:
