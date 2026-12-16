@@ -275,7 +275,7 @@ class ParsedReceiptRecord:
 
 _CURRENCY_TOKEN = (
     r"(?:"
-    r"(?:NT\$|TWD|US\$|USD|JPY|EUR|¥|￥|\$|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?"
+    r"(?:NT\$|TWD|US\$|USD|JPY|EUR|¥|￥|\$|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?(?:\s*(?:TWD|USD|JPY|EUR\b|円))?"
     r"|[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*(?:TWD|USD|JPY|EUR\b|円)"
     r")"
 )
@@ -290,7 +290,11 @@ _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("USD", re.compile(r"(?:US\$|USD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
     ("EUR", re.compile(r"(?:€|EUR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
 )
-_BARE_DOLLAR_RE = re.compile(r"(?<![A-Za-z])\$(?!\s*[-/]\d|\s*年)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)")
+_BARE_DOLLAR_RE = re.compile(
+    r"(?<![A-Za-z])\$(?!\s*[-/]\d|\s*年)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"
+    r"(?!\.\d|\d|\s*[-/]\d|\s*年|\s*(?:TWD|USD|JPY|EUR\b|円))",
+    re.IGNORECASE,
+)
 _TRAILING_CURRENCY_RE = re.compile(
     r"(?<![\d/\-.])([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(TWD|USD|JPY|EUR\b|円)(?!\s*[-/]\d|\s*年)",
     re.IGNORECASE,

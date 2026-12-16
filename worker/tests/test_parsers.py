@@ -1943,5 +1943,17 @@ def test_bare_dollar_currency_and_non_table_tw_google_play() -> None:
     assert jp_recs[0].amount == Decimal("360.00")
 
 
+def test_bare_dollar_with_explicit_currency_suffix_uses_suffix() -> None:
+    recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Hello 王小明\nOrder GPA.4\nBilling date: 2026-12-02\nItem: Duolingo Super $5.99 USD",
+        gmail_message_id="msg-gp-dollar-usd-suffix-zh-name",
+    )
+    assert len(recs) == 1
+    assert recs[0].currency == "USD"
+    assert recs[0].amount == Decimal("5.99")
+
+
 
 
