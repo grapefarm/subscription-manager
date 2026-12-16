@@ -312,25 +312,31 @@ _KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
 _CJK_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
+def _cjk_ratio_currency(segment: str) -> str | None:
+    cjk_count = len(_CJK_HAN_RE.findall(segment))
+    latin_count = len(re.findall(r"[A-Za-z]", segment))
+    total = cjk_count + latin_count
+    if total == 0:
+        return None
+    return "TWD" if (cjk_count / total) >= _BARE_DOLLAR_CJK_RATIO_THRESHOLD else "USD"
+
+
 def infer_bare_dollar_currency(text: str, *, subject: str = "") -> str:
-    """Resolve bare '$' currency per SPEC:347 (NT$/TWD -> TWD; subject JP/TW/EN; else body kana/CJK ratio)."""
+    """Resolve bare '$' currency per SPEC:347 (NT$/TWD -> TWD; subject JP/CJK-ratio; else body kana/CJK-ratio)."""
     if re.search(r"NT\$|\bTWD\b", text, re.IGNORECASE):
         return "TWD"
     if subject:
         if _KANA_RE.search(subject) or "領収書" in subject:
             return "USD"
-        if _CJK_HAN_RE.search(subject):
-            return "TWD"
-        if re.search(r"[A-Za-z]", subject):
-            return "USD"
+        subj_currency = _cjk_ratio_currency(subject)
+        if subj_currency is not None:
+            return subj_currency
     if _KANA_RE.search(text):
         return "USD"
-    cjk_count = len(_CJK_HAN_RE.findall(text))
-    latin_count = len(re.findall(r"[A-Za-z]", text))
-    total = cjk_count + latin_count
-    if total == 0:
-        return "TWD"
-    return "TWD" if (cjk_count / total) >= _BARE_DOLLAR_CJK_RATIO_THRESHOLD else "USD"
+    body_currency = _cjk_ratio_currency(text)
+    if body_currency is not None:
+        return body_currency
+    return "TWD"
 
 
 def _match_currency_amount(text: str, *, bare_dollar_currency: str | None = None) -> tuple[Decimal, str] | None:

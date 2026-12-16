@@ -2114,6 +2114,44 @@ def test_infer_bare_dollar_currency_subject_first_priority() -> None:
     assert empty_subj_jp[0].currency == "USD"
     assert empty_subj_jp[0].amount == Decimal("9.99")
 
+    # English subject containing a few Han chars must still be USD (ratio < 0.15)
+    en_subj_han_item = parse_email_by_sender(
+        sender="no_reply@email.apple.com",
+        subject="Your receipt for LINE貼圖",
+        body="Billing date: 2026-12-02\nItem: LINE貼圖 $5.99",
+        gmail_message_id="msg-apple-en-subj-han-item",
+    )
+    assert len(en_subj_han_item) == 1
+    assert en_subj_han_item[0].currency == "USD"
+
+    en_subj_han_name = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt from 王小明",
+        body="Order GPA.99\nBilling date: 2026-12-02\nItem: Duolingo Super $5.99",
+        gmail_message_id="msg-gp-en-subj-han-name",
+    )
+    assert len(en_subj_han_name) == 1
+    assert en_subj_han_name[0].currency == "USD"
+
+    # Traditional Chinese subjects remain TWD
+    apple_tw = parse_email_by_sender(
+        sender="no_reply@email.apple.com",
+        subject="來自 Apple 的收據",
+        body="扣款日：2026-12-02\nItem: iCloud+ $90.00",
+        gmail_message_id="msg-apple-tw-subj",
+    )
+    assert len(apple_tw) == 1
+    assert apple_tw[0].currency == "TWD"
+
+    gp_tw = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據",
+        body="訂單日期：2026年12月2日\nItem: SuperGrok $1,090.00",
+        gmail_message_id="msg-gp-tw-subj-mixed",
+    )
+    assert len(gp_tw) == 1
+    assert gp_tw[0].currency == "TWD"
+
 
 
 
