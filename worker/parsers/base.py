@@ -292,7 +292,7 @@ _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 _BARE_DOLLAR_RE = re.compile(
     r"(?<![A-Za-z])\$(?!\s*[-/]\d|\s*年)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"
-    r"(?!\.\d|\d|\s*[-/]\d|\s*年|\s*(?:TWD|USD|JPY|EUR\b|円))",
+    r"(?![,\d]|\.\d|\s*[-/]\d|\s*年|\s*(?:TWD|USD|JPY|EUR\b|円))",
     re.IGNORECASE,
 )
 _TRAILING_CURRENCY_RE = re.compile(

@@ -2055,5 +2055,24 @@ def test_infer_bare_dollar_currency_subject_kana_and_cjk_ratio() -> None:
     assert tw_recs[0].amount == Decimal("1090.00")
 
 
+def test_bare_dollar_thousands_with_explicit_currency_suffix() -> None:
+    cases = [
+        ("Item: Plan A $1,090.00 USD", Decimal("1090.00"), "USD"),
+        ("Item: Plan B $1,090.00 TWD", Decimal("1090.00"), "TWD"),
+        ("Item: Plan C $1,090 TWD", Decimal("1090.00"), "TWD"),
+        ("Item: Plan D $1,234,567.00 USD", Decimal("1234567.00"), "USD"),
+    ]
+    for idx, (line, expected_amt, expected_cur) in enumerate(cases):
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=f"Order GPA.9{idx}\nBilling date: 2026-12-02\n{line}",
+            gmail_message_id=f"msg-gp-thousands-suffix-{idx}",
+        )
+        assert len(recs) == 1, f"Failed for {line}: {recs}"
+        assert recs[0].amount == expected_amt
+        assert recs[0].currency == expected_cur
+
+
 
 
