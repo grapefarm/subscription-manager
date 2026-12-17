@@ -275,7 +275,7 @@ class ParsedReceiptRecord:
 
 _CURRENCY_TOKEN = (
     r"(?:"
-    r"(?:NT\s*[\$＄]|TWD|US\s*[\$＄]|USD|JPY|EUR|¥|￥|[\$＄]|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?(?:\s*(?:TWD|USD|JPY|EUR\b|円))?"
+    r"(?:NT\s*[\$＄]|TWD\s*[\$＄]?|US\s*[\$＄]|USD\s*[\$＄]?|JPY|EUR|¥|￥|[\$＄]|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?(?:\s*(?:TWD|USD|JPY|EUR\b|円))?"
     r"|[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*(?:TWD|USD|JPY|EUR\b|円)"
     r")"
 )
@@ -285,9 +285,9 @@ _TOTAL_AMOUNT_RE = re.compile(
 )
 
 _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("TWD", re.compile(r"(?:NT\s*[\$＄]|TWD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
+    ("TWD", re.compile(r"(?:NT\s*[\$＄]|TWD\s*[\$＄]?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
     ("JPY", re.compile(r"(?:¥|￥|JPY)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
-    ("USD", re.compile(r"(?:US\s*[\$＄]|USD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
+    ("USD", re.compile(r"(?:US\s*[\$＄]|USD\s*[\$＄]?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
     ("EUR", re.compile(r"(?:€|EUR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
 )
 _BARE_DOLLAR_RE = re.compile(
@@ -317,7 +317,7 @@ _EN_SUBJECT_KEYWORDS_RE = re.compile(
     r"^\s*your\s+|\b(?:receipt|order|invoice|subscription|billing|statement)\b\s+(?:for|from)\b",
     re.IGNORECASE,
 )
-_EXPLICIT_TWD_AMOUNT_RE = re.compile(r"(?:NT\s*[\$＄]|\bTWD)\s*[0-9]|[0-9]\s*TWD\b", re.IGNORECASE)
+_EXPLICIT_TWD_AMOUNT_RE = re.compile(r"(?:NT\s*[\$＄]|\bTWD\s*[\$＄]?)\s*[0-9]|[0-9]\s*TWD\b", re.IGNORECASE)
 
 
 def _cjk_ratio(segment: str) -> float | None:

@@ -2271,5 +2271,28 @@ def test_mixed_en_tw_subjects_stay_twd_while_en_sentence_with_tw_item_stays_usd(
     assert en_from_tw[0].currency == "USD"
 
 
+def test_twd_dollar_prefix_variants_in_english_email_stay_twd() -> None:
+    for idx, amt_expr in enumerate(("TWD$1,090", "TWD$ 1,090.00", "TWD＄1,090")):
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="Your Google Play Order Receipt",
+            body=f"Order GPA.30{idx}\nBilling date: 2026-12-02\nItem: SuperGrok {amt_expr}",
+            gmail_message_id=f"msg-pr15-r1-twd-dollar-{idx}",
+        )
+        assert len(recs) == 1, f"Failed for {amt_expr}: {recs}"
+        assert recs[0].currency == "TWD"
+        assert recs[0].amount == Decimal("1090.00")
+
+    prose_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt",
+        body="Order GPA.309\nBilling date: 2026-12-02\nPrices shown in TWD.\nItem: Duolingo Super $5.99",
+        gmail_message_id="msg-pr15-r1-twd-prose-bare-usd",
+    )
+    assert len(prose_recs) == 1
+    assert prose_recs[0].currency == "USD"
+    assert prose_recs[0].amount == Decimal("5.99")
+
+
 
 
