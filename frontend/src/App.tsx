@@ -297,7 +297,7 @@ export default function App() {
   }, [authSessionKey, verifyAttempt]);
 
   useEffect(() => {
-    if (!auth) return;
+    if (!auth || !sessionVerified) return;
 
     function handleKeyDown(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
@@ -336,7 +336,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [auth]);
+  }, [auth, sessionVerified]);
 
   function showToast(message: string) {
     setToast(message);

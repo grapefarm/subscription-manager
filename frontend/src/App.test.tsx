@@ -1566,5 +1566,13 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
     expect(localStorage.getItem('subman_auth')).toBe(authSnapshot);
     expect(screen.queryByText('歡迎回來，掌握每一筆訂閱。')).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText(/新增 Netflix/)).not.toBeInTheDocument();
+
+    // Keyboard shortcuts (/, Ctrl+K, n) must not open modals while unverified
+    fireEvent.keyDown(window, { key: '/' });
+    expect(screen.queryByPlaceholderText(/搜尋訂閱名稱/)).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(screen.queryByPlaceholderText(/搜尋訂閱名稱/)).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'n' });
+    expect(screen.queryByText('新增訂閱')).not.toBeInTheDocument();
   });
 });
