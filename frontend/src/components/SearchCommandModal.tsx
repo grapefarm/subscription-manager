@@ -70,7 +70,7 @@ export function SearchCommandModal({
                   className="w-full flex items-center justify-between py-3 px-2 hover:bg-surface-hover text-left cursor-pointer"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <BrandBadge name={item.name} />
+                    <BrandBadge name={item.name} color={item.color} />
                     <div className="min-w-0">
                       <p className="text-body font-medium text-ink truncate">{item.name}</p>
                       <p className="text-caption text-ink-secondary">

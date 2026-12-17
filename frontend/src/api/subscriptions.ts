@@ -18,6 +18,7 @@ export interface SaveSubscriptionInput {
   category: string;
   remindBeforeDays?: number;
   notes?: string | null;
+  color?: string | null;
 }
 
 export interface ExportedSubscription {
@@ -35,6 +36,7 @@ export interface ExportedSubscription {
   notes: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
+  color?: string | null;
 }
 
 export interface SubscriptionExportPayload {

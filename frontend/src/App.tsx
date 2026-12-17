@@ -1153,7 +1153,7 @@ export default function App() {
                         className="w-full min-h-16 flex items-center justify-between py-3 hover:bg-surface-hover transition-colors duration-150 text-left cursor-pointer"
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <BrandBadge name={sub.name} />
+                          <BrandBadge name={sub.name} color={sub.color} />
                           <div className="min-w-0">
                             <p
                               className={`text-body font-medium truncate ${
