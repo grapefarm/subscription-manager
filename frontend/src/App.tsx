@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react';
 import { Bell, ChartColumn, ChevronRight, House, Mail, Plus, Search, Settings, Wallet } from 'lucide-react';
 import {
+  AuthExpiredError,
+  clearAuthSession,
   fetchSubscriptions,
+  isJwtExpired,
   loadStoredAuth,
   loginDemoAccount,
   loginWithPassword,
+  refreshSessionSingleFlight,
   registerAccount,
   saveStoredAuth,
   type AuthResponse,
@@ -64,6 +68,9 @@ const CATEGORY_CHIPS = ['全部', ...SUBSCRIPTION_CATEGORIES] as const;
 
 export default function App() {
   const [auth, setAuth] = useState<AuthResponse | null>(() => loadStoredAuth());
+  const [sessionVerified, setSessionVerified] = useState<boolean>(() => !loadStoredAuth());
+  const [sessionVerifyError, setSessionVerifyError] = useState<string | null>(null);
+  const [verifyAttempt, setVerifyAttempt] = useState(0);
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -166,6 +173,8 @@ export default function App() {
       setPendingReceipts([]);
       setGmailStatus(null);
       setGmailError(null);
+      setSessionVerified(false);
+      setSessionVerifyError(null);
       setSummary({
         monthlyTotal: 0,
         activeCount: 0,
@@ -178,11 +187,12 @@ export default function App() {
       return;
     }
 
-    const currentAuth = loadStoredAuth() ?? auth;
-    if (!currentAuth) {
+    const initialAuth = loadStoredAuth() ?? auth;
+    if (!initialAuth) {
       setSubscriptions([]);
       setReminders([]);
       setPendingReceipts([]);
+      setSessionVerified(false);
       return;
     }
 
@@ -190,68 +200,101 @@ export default function App() {
     setLoadingSubs(true);
     setSubsError(null);
     setReceiptsError(null);
+    setSessionVerifyError(null);
 
-    Promise.all([
-      fetchSubscriptions(currentAuth, (nextAuth) => {
-        if (!cancelled) setAuth(nextAuth);
-      }),
-      fetchSubscriptionSummary(currentAuth, (nextAuth) => {
-        if (!cancelled) setAuth(nextAuth);
-      }),
-      fetchReminders(currentAuth, (nextAuth) => {
-        if (!cancelled) setAuth(nextAuth);
-      }),
-    ])
-      .then(([items, nextSummary, nextReminders]) => {
+    const updateAuthIfActive = (nextAuth: AuthResponse | null) => {
+      if (!cancelled) {
+        setAuth(nextAuth);
+      }
+    };
+
+    async function runInitialLoad(startAuth: AuthResponse) {
+      let activeAuth: AuthResponse = startAuth;
+      if (isJwtExpired(activeAuth.accessToken)) {
+        try {
+          activeAuth = await refreshSessionSingleFlight(activeAuth.refreshToken, updateAuthIfActive);
+        } catch (err: unknown) {
+          if (cancelled) return;
+          if (err instanceof AuthExpiredError) {
+            clearAuthSession();
+            setAuth(null);
+            return;
+          }
+          const msg =
+            err instanceof TypeError || (err instanceof Error && /failed to fetch/i.test(err.message))
+              ? '無法連線至伺服器，請稍後重試。'
+              : err instanceof Error
+                ? err.message
+                : '無法連線至伺服器，請稍後重試。';
+          setSessionVerifyError(msg);
+          setLoadingSubs(false);
+          return;
+        }
+      }
+
+      if (cancelled) return;
+
+      void fetchPendingReceipts(activeAuth, updateAuthIfActive)
+        .then((nextReceipts) => {
+          if (!cancelled) {
+            setPendingReceipts(nextReceipts);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setReceiptsError('無法載入待確認收據。');
+          }
+        });
+
+      void fetchGmailStatus(activeAuth, updateAuthIfActive)
+        .then((nextGmail) => {
+          if (!cancelled) {
+            setGmailStatus(nextGmail);
+          }
+        })
+        .catch(() => {
+          // Keep dashboard unaffected if Gmail status fails
+        });
+
+      try {
+        const [items, nextSummary, nextReminders] = await Promise.all([
+          fetchSubscriptions(activeAuth, updateAuthIfActive),
+          fetchSubscriptionSummary(activeAuth, updateAuthIfActive),
+          fetchReminders(activeAuth, updateAuthIfActive),
+        ]);
         if (!cancelled) {
           setSubscriptions(items);
           setSummary(nextSummary);
           setReminders(nextReminders);
+          setSessionVerified(true);
         }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setSubsError(err instanceof Error ? err.message : '載入失敗');
+      } catch (err: unknown) {
+        if (cancelled) return;
+        if (!loadStoredAuth()) {
+          setAuth(null);
+          return;
         }
-      })
-      .finally(() => {
+        const msg = err instanceof Error ? err.message : '載入失敗';
+        if (!sessionVerified) {
+          setSessionVerifyError(msg);
+        } else {
+          setSubsError(msg);
+        }
+      } finally {
         if (!cancelled) {
           setLoadingSubs(false);
         }
-      });
+      }
+    }
 
-    fetchPendingReceipts(currentAuth, (nextAuth) => {
-      if (!cancelled) setAuth(nextAuth);
-    })
-      .then((nextReceipts) => {
-        if (!cancelled) {
-          setPendingReceipts(nextReceipts);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setReceiptsError('無法載入待確認收據。');
-        }
-      });
-
-    fetchGmailStatus(currentAuth, (nextAuth) => {
-      if (!cancelled) setAuth(nextAuth);
-    })
-      .then((nextGmail) => {
-        if (!cancelled) {
-          setGmailStatus(nextGmail);
-        }
-      })
-      .catch(() => {
-        // Keep dashboard unaffected if Gmail status fails
-      });
+    void runInitialLoad(initialAuth);
 
     return () => {
       cancelled = true;
     };
-    // authSessionKey intentionally scopes fetches to login/logout transitions; token refresh updates state without re-fetching.
+    // authSessionKey and verifyAttempt intentionally scope fetches to login/logout/retry transitions; token refresh updates state without re-fetching.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authSessionKey]);
+  }, [authSessionKey, verifyAttempt]);
 
   useEffect(() => {
     if (!auth) return;
@@ -313,6 +356,8 @@ export default function App() {
           ? await loginWithPassword(email, password)
           : await registerAccount(email, password);
       saveStoredAuth(nextAuth);
+      setSessionVerified(true);
+      setSessionVerifyError(null);
       setAuth(nextAuth);
     } catch (err: unknown) {
       setAuthError(err instanceof Error ? err.message : '登入失敗');
@@ -328,6 +373,8 @@ export default function App() {
     try {
       const nextAuth = await loginDemoAccount();
       saveStoredAuth(nextAuth);
+      setSessionVerified(true);
+      setSessionVerifyError(null);
       setAuth(nextAuth);
     } catch (err: unknown) {
       setAuthError(err instanceof Error ? err.message : 'Demo 登入失敗');
@@ -337,7 +384,9 @@ export default function App() {
   }
 
   function handleLogout() {
-    saveStoredAuth(null);
+    clearAuthSession();
+    setSessionVerified(false);
+    setSessionVerifyError(null);
     setAuth(null);
     setSubscriptions([]);
     setReminders([]);
@@ -685,7 +734,7 @@ export default function App() {
               <span className="font-serif text-h2 text-ink">訂閱管家</span>
             </div>
 
-            {auth && (
+            {auth && sessionVerified && (
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -717,7 +766,7 @@ export default function App() {
             )}
           </div>
 
-          {auth && (
+          {auth && sessionVerified && (
             <nav aria-label="主導覽" className="flex items-center gap-2">
               <button
                 type="button"
@@ -849,6 +898,36 @@ export default function App() {
                   </button>
                 </div>
               </form>
+            </section>
+          </main>
+        ) : !sessionVerified ? (
+          <main className="py-12">
+            <section className="bg-surface border border-border rounded-xl p-6 text-center space-y-4">
+              {sessionVerifyError ? (
+                <>
+                  <p role="alert" className="text-body text-danger">
+                    {sessionVerifyError}
+                  </p>
+                  <div className="flex items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setVerifyAttempt((count) => count + 1)}
+                      className="h-11 px-5 rounded-full bg-primary text-ink-inverse text-label hover:bg-primary-hover cursor-pointer"
+                    >
+                      重試
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="h-11 px-5 rounded-full bg-surface border border-border text-ink text-label hover:bg-surface-hover cursor-pointer"
+                    >
+                      重新登入
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p className="text-body text-ink-secondary">正在驗證登入狀態…</p>
+              )}
             </section>
           </main>
         ) : route === '/analytics' ? (

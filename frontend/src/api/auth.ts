@@ -70,6 +70,9 @@ export interface SubscriptionSummary {
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000';
 const STORAGE_KEY = 'subman_auth';
 
+let inFlightRefresh: Promise<AuthResponse> | null = null;
+let authGeneration = 0;
+
 export function loadStoredAuth(): AuthResponse | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -81,10 +84,34 @@ export function loadStoredAuth(): AuthResponse | null {
 
 export function saveStoredAuth(auth: AuthResponse | null): void {
   if (!auth) {
+    authGeneration += 1;
+    inFlightRefresh = null;
     localStorage.removeItem(STORAGE_KEY);
     return;
   }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(auth));
+}
+
+export function clearAuthSession(): void {
+  saveStoredAuth(null);
+}
+
+export function isJwtExpired(token: string, skewSeconds = 30): boolean {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3 || !parts[1]) {
+      return false;
+    }
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded)) as { exp?: unknown };
+    if (typeof payload.exp !== 'number') {
+      return false;
+    }
+    return payload.exp * 1000 <= Date.now() + skewSeconds * 1000;
+  } catch {
+    return false;
+  }
 }
 
 export async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -142,18 +169,59 @@ export async function loginDemoAccount(): Promise<AuthResponse> {
   return (await res.json()) as AuthResponse;
 }
 
+export class AuthExpiredError extends Error {
+  constructor(message = '登入已過期，請重新登入。') {
+    super(message);
+    this.name = 'AuthExpiredError';
+  }
+}
+
 export async function refreshAuthToken(refreshToken: string): Promise<AuthResponse> {
-  const res = await fetch(`${API_BASE}/api/auth/refresh`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refreshToken }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    });
+  } catch {
+    throw new Error('無法連線至伺服器，請稍後重試。');
+  }
 
   if (!res.ok) {
-    throw new Error('登入已過期，請重新登入。');
+    if (res.status === 401 || res.status === 403) {
+      throw new AuthExpiredError();
+    }
+    throw new Error('無法連線至伺服器，請稍後重試。');
   }
 
   return (await res.json()) as AuthResponse;
+}
+
+export function refreshSessionSingleFlight(
+  refreshToken: string,
+  onAuthChanged: (next: AuthResponse | null) => void
+): Promise<AuthResponse> {
+  if (inFlightRefresh) {
+    return inFlightRefresh;
+  }
+  const gen = authGeneration;
+  const currentPromise = refreshAuthToken(refreshToken)
+    .then((refreshed) => {
+      if (gen !== authGeneration) {
+        throw new Error('登入已取消');
+      }
+      saveStoredAuth(refreshed);
+      onAuthChanged(refreshed);
+      return refreshed;
+    })
+    .finally(() => {
+      if (inFlightRefresh === currentPromise) {
+        inFlightRefresh = null;
+      }
+    });
+  inFlightRefresh = currentPromise;
+  return currentPromise;
 }
 
 export async function authorizedFetch(
@@ -171,22 +239,33 @@ export async function authorizedFetch(
   let res = await send(auth.accessToken);
 
   if (res.status === 401) {
-    try {
-      const refreshed = await refreshAuthToken(auth.refreshToken);
-      saveStoredAuth(refreshed);
-      onAuthChanged(refreshed);
-      res = await send(refreshed.accessToken);
-    } catch {
-      saveStoredAuth(null);
+    const stored = loadStoredAuth();
+    if (!stored) {
       onAuthChanged(null);
-      throw new Error('登入已過期，請重新登入。');
+      throw new AuthExpiredError();
+    }
+
+    if (stored.accessToken !== auth.accessToken) {
+      res = await send(stored.accessToken);
+    } else {
+      try {
+        const refreshed = await refreshSessionSingleFlight(stored.refreshToken, onAuthChanged);
+        res = await send(refreshed.accessToken);
+      } catch (err: unknown) {
+        if (err instanceof AuthExpiredError || !loadStoredAuth()) {
+          saveStoredAuth(null);
+          onAuthChanged(null);
+          throw err instanceof AuthExpiredError ? err : new AuthExpiredError();
+        }
+        throw new Error('無法連線至伺服器，請稍後重試。');
+      }
     }
   }
 
   if (res.status === 401) {
     saveStoredAuth(null);
     onAuthChanged(null);
-    throw new Error('登入已過期，請重新登入。');
+    throw new AuthExpiredError();
   }
 
   return res;
