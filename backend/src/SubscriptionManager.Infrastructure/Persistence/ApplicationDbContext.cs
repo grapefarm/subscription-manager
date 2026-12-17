@@ -28,6 +28,7 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
             entity.Property(s => s.Currency).HasMaxLength(8).IsRequired();
             entity.Property(s => s.Cycle).HasConversion<string>().HasMaxLength(20);
             entity.Property(s => s.Category).HasMaxLength(32).IsRequired();
+            entity.Property(s => s.Color).HasMaxLength(32);
             entity.Property(s => s.Status).HasConversion<string>().HasMaxLength(20);
             entity.Property(s => s.Notes).HasMaxLength(200);
             entity.Property(s => s.Source).HasMaxLength(20).IsRequired();

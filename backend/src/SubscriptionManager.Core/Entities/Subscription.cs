@@ -24,6 +24,7 @@ public sealed class Subscription
     public int BillingDay { get; set; }
     public int? BillingMonth { get; set; }
     public string Category { get; set; } = "其他";
+    public string? Color { get; set; }
     public SubscriptionStatus Status { get; set; } = SubscriptionStatus.Active;
     public int RemindBeforeDays { get; set; } = 3;
     public DateOnly StartDate { get; set; }

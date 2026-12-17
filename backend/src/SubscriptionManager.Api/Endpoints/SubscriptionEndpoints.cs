@@ -14,6 +14,9 @@ public static class SubscriptionEndpoints
     private static readonly HashSet<string> AllowedCategories =
         ["影音", "音樂", "雲端", "工具", "遊戲", "其他"];
 
+    private static readonly HashSet<string> AllowedColors =
+        ["forest", "sage", "amber", "sky", "crimson", "charcoal"];
+
     private static readonly DateOnly MinStartDate = new(2000, 1, 1);
     private static readonly DateOnly MaxStartDate = new(2100, 12, 31);
     private static readonly DateTimeOffset MinCreatedAt = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -182,6 +185,11 @@ public static class SubscriptionEndpoints
                 return Results.BadRequest(new { message = validationError });
             }
 
+            if (ValidateColor(request.Color, out var normalizedColor) is { } colorError)
+            {
+                return Results.BadRequest(new { message = colorError });
+            }
+
             var today = SubscriptionCalculator.GetTaipeiToday();
             var startDate = request.StartDate ?? today;
             if (ValidateStartDate(startDate) is { } startDateError)
@@ -201,6 +209,7 @@ public static class SubscriptionEndpoints
                 BillingDay = request.BillingDay,
                 BillingMonth = cycle == SubscriptionCycle.Yearly ? request.BillingMonth : null,
                 Category = request.Category.Trim(),
+                Color = normalizedColor,
                 Status = SubscriptionStatus.Active,
                 RemindBeforeDays = Math.Clamp(request.RemindBeforeDays ?? 3, 0, 30),
                 StartDate = startDate,
@@ -255,6 +264,11 @@ public static class SubscriptionEndpoints
                 return Results.BadRequest(new { message = validationError });
             }
 
+            if (ValidateColor(request.Color, out var normalizedColor) is { } colorError)
+            {
+                return Results.BadRequest(new { message = colorError });
+            }
+
             sub.Name = request.Name.Trim();
             sub.Amount = decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero);
             sub.Currency = normalizedCurrency;
@@ -262,6 +276,7 @@ public static class SubscriptionEndpoints
             sub.BillingDay = request.BillingDay;
             sub.BillingMonth = cycle == SubscriptionCycle.Yearly ? request.BillingMonth : null;
             sub.Category = request.Category.Trim();
+            sub.Color = normalizedColor;
             sub.RemindBeforeDays = Math.Clamp(request.RemindBeforeDays ?? sub.RemindBeforeDays, 0, 30);
             sub.Notes = normalizedNotes;
             sub.UpdatedAt = DateTimeOffset.UtcNow;
@@ -414,7 +429,8 @@ public static class SubscriptionEndpoints
                     s.LastUsedDate,
                     s.Notes,
                     s.CreatedAt,
-                    s.UpdatedAt))
+                    s.UpdatedAt,
+                    s.Color))
                 .ToListAsync(ct);
 
             return Results.Ok(new SubscriptionExportDto(1, DateTimeOffset.UtcNow, items));
@@ -473,6 +489,11 @@ public static class SubscriptionEndpoints
                     return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{validationError}" });
                 }
 
+                if (ValidateColor(item.Color, out var normalizedColor) is { } colorError)
+                {
+                    return Results.BadRequest(new { message = $"匯入項目「{item.Name}」無效：{colorError}" });
+                }
+
                 var normalizedStatus = item.Status?.Trim().ToLowerInvariant();
                 SubscriptionStatus status;
                 switch (normalizedStatus)
@@ -520,6 +541,7 @@ public static class SubscriptionEndpoints
                     BillingDay = item.BillingDay,
                     BillingMonth = cycle == SubscriptionCycle.Yearly ? item.BillingMonth : null,
                     Category = item.Category.Trim(),
+                    Color = normalizedColor,
                     Status = status,
                     RemindBeforeDays = Math.Clamp(item.RemindBeforeDays, 0, 30),
                     StartDate = startDate,
@@ -674,6 +696,26 @@ public static class SubscriptionEndpoints
         return null;
     }
 
+    internal static string? ValidateColor(string? colorInput, out string? normalizedColor)
+    {
+        if (string.IsNullOrWhiteSpace(colorInput) ||
+            colorInput.Trim().Equals("default", StringComparison.OrdinalIgnoreCase))
+        {
+            normalizedColor = null;
+            return null;
+        }
+
+        var trimmed = colorInput.Trim().ToLowerInvariant();
+        if (!AllowedColors.Contains(trimmed))
+        {
+            normalizedColor = null;
+            return "無效的圖示顏色。";
+        }
+
+        normalizedColor = trimmed;
+        return null;
+    }
+
     private static SubscriptionDto ToDto(Subscription s, DateOnly today)
     {
         var nextDate = SubscriptionCalculator.CalculateNextBillingDate(
@@ -695,7 +737,8 @@ public static class SubscriptionEndpoints
             SubscriptionCalculator.ToMonthlyEquivalent(s.Amount, s.Cycle),
             nextDate,
             nextDate.DayNumber - today.DayNumber,
-            SubscriptionCalculator.ToYearlySavings(s.Amount, s.Cycle));
+            SubscriptionCalculator.ToYearlySavings(s.Amount, s.Cycle),
+            s.Color);
     }
 
     private static SubscriptionDetailDto ToDetailDto(Subscription s, DateOnly today)
@@ -727,6 +770,7 @@ public static class SubscriptionEndpoints
             nextDate.DayNumber - today.DayNumber,
             SubscriptionCalculator.ToYearlySavings(s.Amount, s.Cycle),
             estimatedPaid,
-            daysSinceLastUsed);
+            daysSinceLastUsed,
+            s.Color);
     }
 }
