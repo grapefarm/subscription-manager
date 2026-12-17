@@ -1353,4 +1353,188 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
     expect(window.location.pathname).toBe('/');
     expect(screen.queryByText('資料備份與設定')).not.toBeInTheDocument();
   });
+
+  it('refreshes only once across concurrent and late 401 responses without logging out', async () => {
+    localStorage.setItem(
+      'subman_auth',
+      JSON.stringify({
+        accessToken: 'stale-access',
+        refreshToken: 'rt-1',
+        expiresAt: '2099-01-01T00:00:00Z',
+        user: { id: 'user-1', email: 'normal@example.com' },
+      })
+    );
+
+    let refreshCalls = 0;
+    server.use(
+      http.post(`${API_BASE}/api/auth/refresh`, async ({ request }) => {
+        refreshCalls += 1;
+        const body = (await request.json()) as { refreshToken: string };
+        if (refreshCalls > 1 || body.refreshToken !== 'rt-1') {
+          return new HttpResponse(null, { status: 401 });
+        }
+        return HttpResponse.json({
+          accessToken: 'fresh-access',
+          refreshToken: 'rt-2',
+          expiresAt: '2099-01-01T00:00:00Z',
+          user: { id: 'user-1', email: 'normal@example.com' },
+        });
+      }),
+      http.get(`${API_BASE}/api/subscriptions`, ({ request }) => {
+        if (request.headers.get('Authorization') !== 'Bearer fresh-access') {
+          return new HttpResponse(null, { status: 401 });
+        }
+        return HttpResponse.json([]);
+      }),
+      http.get(`${API_BASE}/api/subscriptions/summary`, ({ request }) => {
+        if (request.headers.get('Authorization') !== 'Bearer fresh-access') {
+          return new HttpResponse(null, { status: 401 });
+        }
+        return HttpResponse.json({
+          monthlyTotal: 1413,
+          activeCount: 1,
+          nextBilling: null,
+          categoryTotals: [],
+          monthlySeries: [],
+          hasMixedCycles: false,
+          monthOverMonthDelta: null,
+        });
+      }),
+      http.get(`${API_BASE}/api/subscriptions/reminders`, ({ request }) => {
+        if (request.headers.get('Authorization') !== 'Bearer fresh-access') {
+          return new HttpResponse(null, { status: 401 });
+        }
+        return HttpResponse.json([]);
+      }),
+      http.get(`${API_BASE}/api/receipts`, ({ request }) => {
+        if (request.headers.get('Authorization') !== 'Bearer fresh-access') {
+          return new HttpResponse(null, { status: 401 });
+        }
+        return HttpResponse.json([]);
+      }),
+      http.get(`${API_BASE}/api/gmail/status`, async ({ request }) => {
+        if (request.headers.get('Authorization') !== 'Bearer fresh-access') {
+          // Simulate a late 401 arriving after refresh already finished
+          await new Promise((resolve) => setTimeout(resolve, 35));
+          return new HttpResponse(null, { status: 401 });
+        }
+        return HttpResponse.json({ connected: false, status: 'disconnected' });
+      })
+    );
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(refreshCalls).toBe(1);
+    expect(screen.getByRole('button', { name: '登出' })).toBeInTheDocument();
+  });
+
+  it('proactively refreshes an expired JWT before firing dashboard requests and gates unverified UI', async () => {
+    const expiredPayload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 120 }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    const expiredJwt = `hdr.${expiredPayload}.sig`;
+
+    localStorage.setItem(
+      'subman_auth',
+      JSON.stringify({
+        accessToken: expiredJwt,
+        refreshToken: 'rt-exp',
+        expiresAt: '2020-01-01T00:00:00Z',
+        user: { id: 'user-1', email: 'normal@example.com' },
+      })
+    );
+
+    const seenAuthHeaders: string[] = [];
+    server.use(
+      http.post(`${API_BASE}/api/auth/refresh`, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return new HttpResponse(null, { status: 401 });
+      }),
+      http.get(`${API_BASE}/api/subscriptions`, ({ request }) => {
+        seenAuthHeaders.push(request.headers.get('Authorization') ?? '');
+        return HttpResponse.json([]);
+      })
+    );
+
+    render(<App />);
+
+    // While verifying, dashboard NT$0 and 登出 must NOT be rendered
+    expect(screen.getByText('正在驗證登入狀態…')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '登出' })).not.toBeInTheDocument();
+    expect(screen.queryByText('NT$0')).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.getByText('歡迎回來，掌握每一筆訂閱。')).toBeInTheDocument();
+    });
+    expect(seenAuthHeaders).toEqual([]);
+  });
+
+  it('shows retry and re-login on non-401 startup error and recovers on retry', async () => {
+    const expiredPayload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 120 }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    const expiredJwt = `hdr.${expiredPayload}.sig`;
+
+    localStorage.setItem(
+      'subman_auth',
+      JSON.stringify({
+        accessToken: expiredJwt,
+        refreshToken: 'rt-503',
+        expiresAt: '2020-01-01T00:00:00Z',
+        user: { id: 'user-1', email: 'normal@example.com' },
+      })
+    );
+
+    let attempt = 0;
+    server.use(
+      http.post(`${API_BASE}/api/auth/refresh`, () => {
+        attempt += 1;
+        if (attempt === 1) {
+          return new HttpResponse(null, { status: 503 });
+        }
+        return HttpResponse.json({
+          accessToken: 'recovered-access',
+          refreshToken: 'rt-recovered',
+          expiresAt: '2099-01-01T00:00:00Z',
+          user: { id: 'user-1', email: 'normal@example.com' },
+        });
+      }),
+      http.get(`${API_BASE}/api/subscriptions`, () => HttpResponse.json([])),
+      http.get(`${API_BASE}/api/subscriptions/summary`, () =>
+        HttpResponse.json({
+          monthlyTotal: 500,
+          activeCount: 1,
+          nextBilling: null,
+          categoryTotals: [],
+          monthlySeries: [],
+          hasMixedCycles: false,
+          monthOverMonthDelta: null,
+        })
+      ),
+      http.get(`${API_BASE}/api/subscriptions/reminders`, () => HttpResponse.json([])),
+      http.get(`${API_BASE}/api/receipts`, () => HttpResponse.json([])),
+      http.get(`${API_BASE}/api/gmail/status`, () =>
+        HttpResponse.json({ connected: false, status: 'disconnected' })
+      )
+    );
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '重試' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '重新登入' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '重試' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$500')).toBeInTheDocument();
+    });
+  });
 });
