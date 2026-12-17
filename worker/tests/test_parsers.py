@@ -2244,5 +2244,32 @@ def test_post_v1_parser_issues_resolved() -> None:
     assert fw_dollar_recs[0].currency == "TWD"
 
 
+def test_mixed_en_tw_subjects_stay_twd_while_en_sentence_with_tw_item_stays_usd() -> None:
+    mixed_tw_cases = [
+        ("Google Play <googleplay-noreply@google.com>", "Google Play Order 收據", "Billing date: 2026-12-02\nItem: SuperGrok $1,090"),
+        ("Google Play <googleplay-noreply@google.com>", "您的 Google Play Order 收據", "Billing date: 2026-12-02\nItem: SuperGrok $1,090"),
+        ("no_reply@email.apple.com", "Apple Invoice 發票", "Billing date: 2026-12-02\nItem: iCloud+ $90"),
+        ("info@mailer.netflix.com", "Netflix Billing 帳單", "Billing date: 2026-12-02\nNetflix $390"),
+    ]
+    for idx, (sender, subj, body) in enumerate(mixed_tw_cases):
+        recs = parse_email_by_sender(
+            sender=sender,
+            subject=subj,
+            body=body,
+            gmail_message_id=f"msg-pr15-r1-mixed-tw-{idx}",
+        )
+        assert len(recs) == 1, f"Failed for {subj}: {recs}"
+        assert recs[0].currency == "TWD"
+
+    en_from_tw = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="Your Google Play Order Receipt from 收據王",
+        body="Order GPA.201\nBilling date: 2026-12-02\nItem: Duolingo Super $5.99",
+        gmail_message_id="msg-pr15-r1-en-from-tw",
+    )
+    assert len(en_from_tw) == 1
+    assert en_from_tw[0].currency == "USD"
+
+
 
 

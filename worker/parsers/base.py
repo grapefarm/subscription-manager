@@ -314,7 +314,7 @@ _CJK_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
 _JP_SUBJECT_KANJI_RE = re.compile(r"(?:領収書|注文|請求書|定期購読|購読)")
 _TW_SUBJECT_KEYWORDS_RE = re.compile(r"(?:收據|訂單|帳單|付款|訂閱|扣款|發票|年繳|月繳)")
 _EN_SUBJECT_KEYWORDS_RE = re.compile(
-    r"\b(?:your\s+(?:receipt|order|subscription|invoice)|receipt|order|invoice|billing|statement)\b",
+    r"^\s*your\s+|\b(?:receipt|order|invoice|subscription|billing|statement)\b\s+(?:for|from)\b",
     re.IGNORECASE,
 )
 _EXPLICIT_TWD_AMOUNT_RE = re.compile(r"(?:NT\s*[\$＄]|\bTWD)\s*[0-9]|[0-9]\s*TWD\b", re.IGNORECASE)
