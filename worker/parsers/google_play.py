@@ -279,7 +279,7 @@ _NON_TABLE_STOP_RE = re.compile(
     re.IGNORECASE,
 )
 _DEVELOPER_PURCHASE_RE = re.compile(r"向\s*[「『\"].+?[」』\"]\s*購買")
-_SENTENCE_LIKE_ITEM_RE = re.compile(r"[。！？]|優惠價\s*\(|將於\s*\d|調整為|系統自動向你收取")
+_SENTENCE_LIKE_ITEM_RE = re.compile(r"[。！？]|優惠價(?!(?:專屬)?(?:方案|服務))|將於\s*\d|調整為|系統自動")
 _MAX_NON_TABLE_ITEM_LEN = 160
 
 

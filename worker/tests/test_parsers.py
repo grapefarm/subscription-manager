@@ -2294,5 +2294,42 @@ def test_twd_dollar_prefix_variants_in_english_email_stay_twd() -> None:
     assert prose_recs[0].amount == Decimal("5.99")
 
 
+def test_google_play_non_table_skips_promo_sentences_while_keeping_new_user_plans() -> None:
+    # Promo sentences in div layout must not become item names; only the real item row is extracted
+    promo_div_recs = parse_email_by_sender(
+        sender="Google Play <googleplay-noreply@google.com>",
+        subject="您的 Google Play 訂單收據",
+        body=(
+            "<div>訂單日期：2026年12月2日</div>"
+            "<div>品項</div><div>價格</div>"
+            "<div>優惠價 NT$1,090</div>"
+            "<div>此優惠價僅限新用戶 NT$1,090</div>"
+            "<div>系統自動續訂，除非取消 NT$1,090</div>"
+            "<div>SuperGrok 方案</div><div>NT$1,090</div>"
+            "<div>總計：NT$1,090</div>"
+        ),
+        gmail_message_id="msg-pr15-r1-div-promo-skip",
+    )
+    assert len(promo_div_recs) == 1
+    assert promo_div_recs[0].item_name == "SuperGrok 方案"
+    assert promo_div_recs[0].amount == Decimal("1090.00")
+
+    # Legitimate product names with 新用戶 are preserved
+    for idx, name in enumerate(("新用戶方案", "新用戶專屬方案")):
+        recs = parse_email_by_sender(
+            sender="Google Play <googleplay-noreply@google.com>",
+            subject="您的 Google Play 訂單收據",
+            body=(
+                "<div>訂單日期：2026年12月2日</div>"
+                f"<div>品項</div><div>價格</div><div>{name}</div><div>$1,090.00</div>"
+                "<div>總計：$1,090.00</div>"
+            ),
+            gmail_message_id=f"msg-pr15-r1-new-user-plan-{idx}",
+        )
+        assert len(recs) == 1
+        assert recs[0].item_name == name
+        assert recs[0].currency == "TWD"
+
+
 
 
