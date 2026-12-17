@@ -275,7 +275,7 @@ class ParsedReceiptRecord:
 
 _CURRENCY_TOKEN = (
     r"(?:"
-    r"(?:NT\$|TWD|US\$|USD|JPY|EUR|¥|￥|\$|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?(?:\s*(?:TWD|USD|JPY|EUR\b|円))?"
+    r"(?:NT\s*[\$＄]|TWD\s*[\$＄]?|US\s*[\$＄]|USD\s*[\$＄]?|JPY|EUR|¥|￥|[\$＄]|€)\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?(?:\s*(?:TWD|USD|JPY|EUR\b|円))?"
     r"|[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*(?:TWD|USD|JPY|EUR\b|円)"
     r")"
 )
@@ -285,13 +285,13 @@ _TOTAL_AMOUNT_RE = re.compile(
 )
 
 _CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("TWD", re.compile(r"(?:NT\$|TWD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
+    ("TWD", re.compile(r"(?:NT\s*[\$＄]|TWD\s*[\$＄]?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
     ("JPY", re.compile(r"(?:¥|￥|JPY)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
-    ("USD", re.compile(r"(?:US\$|USD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
+    ("USD", re.compile(r"(?:US\s*[\$＄]|USD\s*[\$＄]?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
     ("EUR", re.compile(r"(?:€|EUR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\s*[-/]\d|\s*年)", re.IGNORECASE)),
 )
 _BARE_DOLLAR_RE = re.compile(
-    r"(?<![A-Za-z])\$(?!\s*[-/]\d|\s*年)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"
+    r"(?<![A-Za-z])(?<!NT )(?<!US )[\$＄](?!\s*[-/]\d|\s*年)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"
     r"(?![,\d]|\.\d|\s*[-/]\d|\s*年|\s*(?:TWD|USD|JPY|EUR\b|円))",
     re.IGNORECASE,
 )
@@ -308,27 +308,45 @@ _MONTH_BEFORE_YEAR_RE = re.compile(
 
 
 _BARE_DOLLAR_CJK_RATIO_THRESHOLD = 0.15
+_EN_SUBJECT_CJK_OVERRIDE_MAX_RATIO = 0.35
 _KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
 _CJK_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+_JP_SUBJECT_KANJI_RE = re.compile(r"(?:領収書|注文|請求書|定期購読|購読)")
 _TW_SUBJECT_KEYWORDS_RE = re.compile(r"(?:收據|訂單|帳單|付款|訂閱|扣款|發票|年繳|月繳)")
+_EN_SUBJECT_KEYWORDS_RE = re.compile(
+    r"^\s*your\s+|\b(?:receipt|order|invoice|subscription|billing|statement)\b\s+(?:for|from)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_TWD_AMOUNT_RE = re.compile(r"(?:NT\s*[\$＄]|\bTWD\s*[\$＄]?)\s*[0-9]|[0-9]\s*TWD\b", re.IGNORECASE)
 
 
-def _cjk_ratio_currency(segment: str) -> str | None:
+def _cjk_ratio(segment: str) -> float | None:
     cjk_count = len(_CJK_HAN_RE.findall(segment))
     latin_count = len(re.findall(r"[A-Za-z]", segment))
     total = cjk_count + latin_count
     if total == 0:
         return None
-    return "TWD" if (cjk_count / total) >= _BARE_DOLLAR_CJK_RATIO_THRESHOLD else "USD"
+    return cjk_count / total
+
+
+def _cjk_ratio_currency(segment: str) -> str | None:
+    ratio = _cjk_ratio(segment)
+    if ratio is None:
+        return None
+    return "TWD" if ratio >= _BARE_DOLLAR_CJK_RATIO_THRESHOLD else "USD"
 
 
 def infer_bare_dollar_currency(text: str, *, subject: str = "") -> str:
-    """Resolve bare '$' currency per SPEC:347 (NT$/TWD -> TWD; subject JP/CJK-ratio; else body kana/CJK-ratio)."""
-    if re.search(r"NT\$|\bTWD\b", text, re.IGNORECASE):
+    """Resolve bare '$' currency per SPEC:347 (amount-adjacent NT$/TWD -> TWD; subject JP/EN/TW; else body)."""
+    if _EXPLICIT_TWD_AMOUNT_RE.search(text):
         return "TWD"
     if subject:
-        if _KANA_RE.search(subject) or "領収書" in subject:
+        if _KANA_RE.search(subject) or _JP_SUBJECT_KANJI_RE.search(subject):
             return "USD"
+        if _EN_SUBJECT_KEYWORDS_RE.search(subject):
+            ratio = _cjk_ratio(subject)
+            if ratio is not None and ratio < _EN_SUBJECT_CJK_OVERRIDE_MAX_RATIO:
+                return "USD"
         if _TW_SUBJECT_KEYWORDS_RE.search(subject):
             return "TWD"
         subj_currency = _cjk_ratio_currency(subject)
