@@ -1565,5 +1565,6 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
 
     expect(localStorage.getItem('subman_auth')).toBe(authSnapshot);
     expect(screen.queryByText('歡迎回來，掌握每一筆訂閱。')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/新增 Netflix/)).not.toBeInTheDocument();
   });
 });

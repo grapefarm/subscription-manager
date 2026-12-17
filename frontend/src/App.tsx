@@ -1202,7 +1202,7 @@ export default function App() {
         )}
       </div>
 
-      {auth && route === '/' && <BottomQuickAddBar onQuickAdd={handleQuickAdd} />}
+      {auth && sessionVerified && route === '/' && <BottomQuickAddBar onQuickAdd={handleQuickAdd} />}
 
       {contextMenu && (
         <div
