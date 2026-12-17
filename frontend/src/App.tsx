@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react';
 import { Bell, ChartColumn, ChevronRight, House, Mail, Plus, Search, Settings, Wallet } from 'lucide-react';
 import {
+  AuthExpiredError,
   clearAuthSession,
   fetchSubscriptions,
   isJwtExpired,
@@ -214,12 +215,18 @@ export default function App() {
           activeAuth = await refreshSessionSingleFlight(activeAuth.refreshToken, updateAuthIfActive);
         } catch (err: unknown) {
           if (cancelled) return;
-          if (err instanceof Error && err.message.includes('登入已過期')) {
+          if (err instanceof AuthExpiredError) {
             clearAuthSession();
             setAuth(null);
             return;
           }
-          setSessionVerifyError(err instanceof Error ? err.message : '無法連線至伺服器，請稍後重試。');
+          const msg =
+            err instanceof TypeError || (err instanceof Error && /failed to fetch/i.test(err.message))
+              ? '無法連線至伺服器，請稍後重試。'
+              : err instanceof Error
+                ? err.message
+                : '無法連線至伺服器，請稍後重試。';
+          setSessionVerifyError(msg);
           setLoadingSubs(false);
           return;
         }

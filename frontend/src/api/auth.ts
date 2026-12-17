@@ -169,16 +169,28 @@ export async function loginDemoAccount(): Promise<AuthResponse> {
   return (await res.json()) as AuthResponse;
 }
 
+export class AuthExpiredError extends Error {
+  constructor(message = '登入已過期，請重新登入。') {
+    super(message);
+    this.name = 'AuthExpiredError';
+  }
+}
+
 export async function refreshAuthToken(refreshToken: string): Promise<AuthResponse> {
-  const res = await fetch(`${API_BASE}/api/auth/refresh`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refreshToken }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    });
+  } catch {
+    throw new Error('無法連線至伺服器，請稍後重試。');
+  }
 
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
-      throw new Error('登入已過期，請重新登入。');
+      throw new AuthExpiredError();
     }
     throw new Error('無法連線至伺服器，請稍後重試。');
   }
@@ -194,7 +206,7 @@ export function refreshSessionSingleFlight(
     return inFlightRefresh;
   }
   const gen = authGeneration;
-  inFlightRefresh = refreshAuthToken(refreshToken)
+  const currentPromise = refreshAuthToken(refreshToken)
     .then((refreshed) => {
       if (gen !== authGeneration) {
         throw new Error('登入已取消');
@@ -204,9 +216,12 @@ export function refreshSessionSingleFlight(
       return refreshed;
     })
     .finally(() => {
-      inFlightRefresh = null;
+      if (inFlightRefresh === currentPromise) {
+        inFlightRefresh = null;
+      }
     });
-  return inFlightRefresh;
+  inFlightRefresh = currentPromise;
+  return currentPromise;
 }
 
 export async function authorizedFetch(
@@ -227,7 +242,7 @@ export async function authorizedFetch(
     const stored = loadStoredAuth();
     if (!stored) {
       onAuthChanged(null);
-      throw new Error('登入已過期，請重新登入。');
+      throw new AuthExpiredError();
     }
 
     if (stored.accessToken !== auth.accessToken) {
@@ -236,10 +251,13 @@ export async function authorizedFetch(
       try {
         const refreshed = await refreshSessionSingleFlight(stored.refreshToken, onAuthChanged);
         res = await send(refreshed.accessToken);
-      } catch {
-        saveStoredAuth(null);
-        onAuthChanged(null);
-        throw new Error('登入已過期，請重新登入。');
+      } catch (err: unknown) {
+        if (err instanceof AuthExpiredError || !loadStoredAuth()) {
+          saveStoredAuth(null);
+          onAuthChanged(null);
+          throw err instanceof AuthExpiredError ? err : new AuthExpiredError();
+        }
+        throw new Error('無法連線至伺服器，請稍後重試。');
       }
     }
   }
@@ -247,7 +265,7 @@ export async function authorizedFetch(
   if (res.status === 401) {
     saveStoredAuth(null);
     onAuthChanged(null);
-    throw new Error('登入已過期，請重新登入。');
+    throw new AuthExpiredError();
   }
 
   return res;

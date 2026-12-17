@@ -1537,4 +1537,33 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
       expect(screen.getByText('NT$500')).toBeInTheDocument();
     });
   });
+
+  it('preserves localStorage auth and stays on retry screen when data API returns 401 and refresh returns 503', async () => {
+    const authSnapshot = JSON.stringify({
+      accessToken: 'stale-access',
+      refreshToken: 'rt-valid',
+      expiresAt: '2099-01-01T00:00:00Z',
+      user: { id: 'user-1', email: 'normal@example.com' },
+    });
+    localStorage.setItem('subman_auth', authSnapshot);
+
+    server.use(
+      http.get(`${API_BASE}/api/subscriptions`, () => new HttpResponse(null, { status: 401 })),
+      http.get(`${API_BASE}/api/subscriptions/summary`, () => new HttpResponse(null, { status: 401 })),
+      http.get(`${API_BASE}/api/subscriptions/reminders`, () => new HttpResponse(null, { status: 401 })),
+      http.get(`${API_BASE}/api/receipts`, () => new HttpResponse(null, { status: 401 })),
+      http.get(`${API_BASE}/api/gmail/status`, () => new HttpResponse(null, { status: 401 })),
+      http.post(`${API_BASE}/api/auth/refresh`, () => new HttpResponse(null, { status: 503 }))
+    );
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('無法連線至伺服器，請稍後重試。')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '重試' })).toBeInTheDocument();
+    });
+
+    expect(localStorage.getItem('subman_auth')).toBe(authSnapshot);
+    expect(screen.queryByText('歡迎回來，掌握每一筆訂閱。')).not.toBeInTheDocument();
+  });
 });
