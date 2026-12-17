@@ -70,6 +70,9 @@ export interface SubscriptionSummary {
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000';
 const STORAGE_KEY = 'subman_auth';
 
+let inFlightRefresh: Promise<AuthResponse> | null = null;
+let authGeneration = 0;
+
 export function loadStoredAuth(): AuthResponse | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -81,10 +84,34 @@ export function loadStoredAuth(): AuthResponse | null {
 
 export function saveStoredAuth(auth: AuthResponse | null): void {
   if (!auth) {
+    authGeneration += 1;
+    inFlightRefresh = null;
     localStorage.removeItem(STORAGE_KEY);
     return;
   }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(auth));
+}
+
+export function clearAuthSession(): void {
+  saveStoredAuth(null);
+}
+
+export function isJwtExpired(token: string, skewSeconds = 30): boolean {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3 || !parts[1]) {
+      return false;
+    }
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded)) as { exp?: unknown };
+    if (typeof payload.exp !== 'number') {
+      return false;
+    }
+    return payload.exp * 1000 <= Date.now() + skewSeconds * 1000;
+  } catch {
+    return false;
+  }
 }
 
 export async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -156,6 +183,29 @@ export async function refreshAuthToken(refreshToken: string): Promise<AuthRespon
   return (await res.json()) as AuthResponse;
 }
 
+export function refreshSessionSingleFlight(
+  refreshToken: string,
+  onAuthChanged: (next: AuthResponse | null) => void
+): Promise<AuthResponse> {
+  if (inFlightRefresh) {
+    return inFlightRefresh;
+  }
+  const gen = authGeneration;
+  inFlightRefresh = refreshAuthToken(refreshToken)
+    .then((refreshed) => {
+      if (gen !== authGeneration) {
+        throw new Error('登入已取消');
+      }
+      saveStoredAuth(refreshed);
+      onAuthChanged(refreshed);
+      return refreshed;
+    })
+    .finally(() => {
+      inFlightRefresh = null;
+    });
+  return inFlightRefresh;
+}
+
 export async function authorizedFetch(
   path: string,
   auth: AuthResponse,
@@ -171,15 +221,23 @@ export async function authorizedFetch(
   let res = await send(auth.accessToken);
 
   if (res.status === 401) {
-    try {
-      const refreshed = await refreshAuthToken(auth.refreshToken);
-      saveStoredAuth(refreshed);
-      onAuthChanged(refreshed);
-      res = await send(refreshed.accessToken);
-    } catch {
-      saveStoredAuth(null);
+    const stored = loadStoredAuth();
+    if (!stored) {
       onAuthChanged(null);
       throw new Error('登入已過期，請重新登入。');
+    }
+
+    if (stored.accessToken !== auth.accessToken) {
+      res = await send(stored.accessToken);
+    } else {
+      try {
+        const refreshed = await refreshSessionSingleFlight(stored.refreshToken, onAuthChanged);
+        res = await send(refreshed.accessToken);
+      } catch {
+        saveStoredAuth(null);
+        onAuthChanged(null);
+        throw new Error('登入已過期，請重新登入。');
+      }
     }
   }
 
