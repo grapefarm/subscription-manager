@@ -177,7 +177,10 @@ export async function refreshAuthToken(refreshToken: string): Promise<AuthRespon
   });
 
   if (!res.ok) {
-    throw new Error('登入已過期，請重新登入。');
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('登入已過期，請重新登入。');
+    }
+    throw new Error('無法連線至伺服器，請稍後重試。');
   }
 
   return (await res.json()) as AuthResponse;
