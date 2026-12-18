@@ -29,6 +29,7 @@ export interface SubscriptionItem {
   nextBillingDate: string;
   daysUntilBilling: number;
   yearlySavings: number;
+  color?: string | null;
 }
 
 export interface SubscriptionDetail extends SubscriptionItem {

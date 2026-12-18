@@ -30,4 +30,5 @@ public sealed record SubscriptionDto(
     decimal MonthlyAverage,
     DateOnly NextBillingDate,
     int DaysUntilBilling,
-    decimal YearlySavings);
+    decimal YearlySavings,
+    string? Color = null);

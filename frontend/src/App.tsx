@@ -297,7 +297,7 @@ export default function App() {
   }, [authSessionKey, verifyAttempt]);
 
   useEffect(() => {
-    if (!auth) return;
+    if (!auth || !sessionVerified) return;
 
     function handleKeyDown(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
@@ -336,7 +336,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [auth]);
+  }, [auth, sessionVerified]);
 
   function showToast(message: string) {
     setToast(message);
@@ -1153,7 +1153,7 @@ export default function App() {
                         className="w-full min-h-16 flex items-center justify-between py-3 hover:bg-surface-hover transition-colors duration-150 text-left cursor-pointer"
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <BrandBadge name={sub.name} />
+                          <BrandBadge name={sub.name} color={sub.color} />
                           <div className="min-w-0">
                             <p
                               className={`text-body font-medium truncate ${

@@ -10,7 +10,8 @@ public sealed record CreateSubscriptionRequest(
     string Category,
     int? RemindBeforeDays,
     DateOnly? StartDate,
-    string? Notes = null);
+    string? Notes = null,
+    string? Color = null);
 
 public sealed record UpdateSubscriptionRequest(
     string Name,
@@ -21,7 +22,8 @@ public sealed record UpdateSubscriptionRequest(
     int? BillingMonth,
     string Category,
     int? RemindBeforeDays,
-    string? Notes = null);
+    string? Notes = null,
+    string? Color = null);
 
 public sealed record NextBillingDto(
     Guid Id,
@@ -68,7 +70,8 @@ public sealed record SubscriptionDetailDto(
     int DaysUntilBilling,
     decimal YearlySavings,
     decimal EstimatedTotalPaid,
-    int? DaysSinceLastUsed);
+    int? DaysSinceLastUsed,
+    string? Color = null);
 
 public sealed record ExportedSubscriptionDto(
     string Name,
@@ -84,7 +87,8 @@ public sealed record ExportedSubscriptionDto(
     DateOnly? LastUsedDate,
     string? Notes,
     DateTimeOffset? CreatedAt = null,
-    DateTimeOffset? UpdatedAt = null);
+    DateTimeOffset? UpdatedAt = null,
+    string? Color = null);
 
 public sealed record SubscriptionExportDto(
     int Version,

@@ -1566,5 +1566,72 @@ describe('App Home Feed, Quick Add, Summary & Auth', () => {
     expect(localStorage.getItem('subman_auth')).toBe(authSnapshot);
     expect(screen.queryByText('歡迎回來，掌握每一筆訂閱。')).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText(/新增 Netflix/)).not.toBeInTheDocument();
+
+    // Keyboard shortcuts (/, Ctrl+K, n) must not open modals while unverified
+    fireEvent.keyDown(window, { key: '/' });
+    expect(screen.queryByPlaceholderText(/搜尋訂閱名稱/)).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(screen.queryByPlaceholderText(/搜尋訂閱名稱/)).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'n' });
+    expect(screen.queryByText('新增訂閱')).not.toBeInTheDocument();
+  });
+
+  it('allows selecting a custom badge color when creating or editing a subscription', async () => {
+    let savedPayload: Record<string, unknown> | null = null;
+    let createdItem: Record<string, unknown> | null = null;
+    server.use(
+      http.get(`${API_BASE}/api/subscriptions`, () =>
+        HttpResponse.json(createdItem ? [createdItem] : [])
+      ),
+      http.post(`${API_BASE}/api/subscriptions`, async ({ request }) => {
+        savedPayload = (await request.json()) as Record<string, unknown>;
+        createdItem = {
+          id: 'sub-color-1',
+          name: String(savedPayload.name ?? 'Grok Premium'),
+          amount: Number(savedPayload.amount ?? 1090),
+          currency: String(savedPayload.currency ?? 'TWD'),
+          cycle: 'monthly',
+          billingDay: 30,
+          billingMonth: null,
+          category: '工具',
+          status: 'active',
+          remindBeforeDays: 3,
+          startDate: '2026-12-17',
+          lastUsedDate: null,
+          monthlyAverage: 1090,
+          nextBillingDate: '2026-12-30',
+          daysUntilBilling: 13,
+          yearlySavings: 13080,
+          color: savedPayload.color ?? null,
+        };
+        return HttpResponse.json(createdItem, { status: 201 });
+      })
+    );
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo 帳號一鍵登入' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('NT$1,413')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /新增訂閱/ }));
+    fireEvent.click(screen.getByRole('button', { name: '找不到？自己新增' }));
+
+    fireEvent.change(screen.getByLabelText('服務名稱'), { target: { value: 'Grok Premium' } });
+    fireEvent.change(screen.getByLabelText(/金額/), { target: { value: '1090' } });
+    fireEvent.click(screen.getByRole('button', { name: '顏色：琥珀金' }));
+    fireEvent.click(screen.getByRole('button', { name: '儲存' }));
+
+    await waitFor(() => {
+      expect(savedPayload).not.toBeNull();
+      expect(savedPayload?.color).toBe('amber');
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Grok Premium')).toBeInTheDocument();
+    });
+    const row = screen.getByText('Grok Premium').closest('li');
+    expect(row?.querySelector('.bg-warning')).not.toBeNull();
   });
 });

@@ -46,7 +46,7 @@ export function SubscriptionDetailModal({
       <div className="w-full max-w-lg bg-surface border border-border rounded-xl p-6 shadow-pop max-h-full overflow-y-auto">
         <div className="flex items-center justify-between pb-4 border-b border-border-subtle">
           <div className="flex items-center gap-3">
-            <BrandBadge name={detail.name} />
+            <BrandBadge name={detail.name} color={detail.color} />
             <div>
               <h2 className="font-serif text-h2 text-ink">{detail.name}</h2>
               <p className="text-caption text-ink-secondary">

@@ -289,4 +289,49 @@ public class SubscriptionCrudTests(TestWebApplicationFactory factory)
         Assert.Contains(summary.CategoryTotals, c => c.Category == "音樂" && c.MonthlyAverage == 149.00m && c.Percentage == 10.5m);
         Assert.Contains(summary.CategoryTotals, c => c.Category == "雲端" && c.MonthlyAverage == 25.00m && c.Percentage == 1.8m);
     }
+
+    [Fact]
+    public async Task SubscriptionColor_CreateUpdateRejectInvalidAndExportImport()
+    {
+        var client = await CreateRegisteredClientAsync();
+
+        // Create with valid color "amber"
+        var createResp = await client.PostAsJsonAsync("/api/subscriptions", new CreateSubscriptionRequest(
+            "Grok Premium", 1090m, "TWD", "monthly", 30, null, "工具", 3, null, null, "amber"));
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = await createResp.Content.ReadFromJsonAsync<SubscriptionDto>();
+        Assert.NotNull(created);
+        Assert.Equal("amber", created.Color);
+
+        // Reject invalid color
+        var badResp = await client.PostAsJsonAsync("/api/subscriptions", new CreateSubscriptionRequest(
+            "Bad Color", 100m, "TWD", "monthly", 1, null, "其他", 3, null, null, "neon-pink"));
+        Assert.Equal(HttpStatusCode.BadRequest, badResp.StatusCode);
+
+        // Update color to "sky"
+        var updateResp = await client.PutAsJsonAsync($"/api/subscriptions/{created.Id}", new UpdateSubscriptionRequest(
+            "Grok Premium", 1090m, "TWD", "monthly", 30, null, "工具", 3, null, "sky"));
+        Assert.Equal(HttpStatusCode.OK, updateResp.StatusCode);
+        var updated = await updateResp.Content.ReadFromJsonAsync<SubscriptionDto>();
+        Assert.NotNull(updated);
+        Assert.Equal("sky", updated.Color);
+
+        // Detail endpoint includes color
+        var detail = await client.GetFromJsonAsync<SubscriptionDetailDto>($"/api/subscriptions/{created.Id}");
+        Assert.NotNull(detail);
+        Assert.Equal("sky", detail.Color);
+
+        // Export & import preserves color
+        var exported = await client.GetFromJsonAsync<SubscriptionExportDto>("/api/subscriptions/export");
+        Assert.NotNull(exported);
+        Assert.Contains(exported.Subscriptions, s => s.Name == "Grok Premium" && s.Color == "sky");
+
+        // Import into a second user
+        var client2 = await CreateRegisteredClientAsync();
+        var importResp = await client2.PostAsJsonAsync("/api/subscriptions/import", new ImportSubscriptionsRequest(exported.Subscriptions));
+        Assert.Equal(HttpStatusCode.OK, importResp.StatusCode);
+        var importedList = await client2.GetFromJsonAsync<List<SubscriptionDto>>("/api/subscriptions");
+        Assert.NotNull(importedList);
+        Assert.Contains(importedList, s => s.Name == "Grok Premium" && s.Color == "sky");
+    }
 }

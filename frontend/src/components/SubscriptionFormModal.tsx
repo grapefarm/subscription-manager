@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Search, X } from 'lucide-react';
+import { Check, Search, X } from 'lucide-react';
 import {
   PRESET_SERVICES,
   SUBSCRIPTION_CATEGORIES,
@@ -9,7 +9,7 @@ import type { SubscriptionDetail, SubscriptionItem } from '../api/auth';
 import type { SaveSubscriptionInput } from '../api/subscriptions';
 import { formatCurrencyTwd, type SubscriptionCycle } from '../utils/format';
 import type { QuickAddDraft } from '../utils/quickAddParser';
-import { BrandBadge } from './BrandBadge';
+import { BADGE_COLOR_OPTIONS, BrandBadge } from './BrandBadge';
 
 interface SubscriptionFormModalProps {
   initialItem?: SubscriptionItem | SubscriptionDetail | null;
@@ -53,6 +53,7 @@ export function SubscriptionFormModal({
     String(initialItem?.remindBeforeDays ?? 3)
   );
   const [notes, setNotes] = useState(initialNotes);
+  const [color, setColor] = useState<string | null>(initialItem?.color ?? null);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const filteredPresets = PRESET_SERVICES.filter((service) =>
@@ -121,6 +122,7 @@ export function SubscriptionFormModal({
       category,
       remindBeforeDays: Number.isFinite(parsedRemind) ? parsedRemind : 3,
       notes: trimmedNotes ? trimmedNotes : null,
+      color,
     });
   }
 
@@ -342,6 +344,41 @@ export function SubscriptionFormModal({
                 </select>
               </div>
             )}
+
+            <div>
+              <span className="block text-label text-ink mb-2">圖示顏色</span>
+              <div role="group" aria-label="圖示顏色" className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  aria-pressed={color === null}
+                  onClick={() => setColor(null)}
+                  className={`h-9 px-3 rounded-full text-label border cursor-pointer transition-colors ${
+                    color === null
+                      ? 'bg-surface-subtle border-primary text-ink'
+                      : 'bg-surface border-border text-ink-secondary hover:bg-surface-hover'
+                  }`}
+                >
+                  自動
+                </button>
+                {BADGE_COLOR_OPTIONS.map((option) => {
+                  const selected = color === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      aria-label={`顏色：${option.label}`}
+                      aria-pressed={selected}
+                      onClick={() => setColor(option.id)}
+                      className={`inline-flex items-center justify-center w-9 h-9 rounded-full text-ink-inverse cursor-pointer transition-transform ${option.bgClass} ${
+                        selected ? 'ring-2 ring-offset-2 ring-primary scale-105' : 'hover:opacity-90'
+                      }`}
+                    >
+                      {selected && <Check size={16} strokeWidth={2.4} aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             <div>
               <label htmlFor="sub-remind" className="block text-label text-ink mb-2">
